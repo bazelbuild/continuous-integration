@@ -57,6 +57,11 @@ SCRIPT_URL = "https://raw.githubusercontent.com/bazelbuild/continuous-integratio
 # The percentage of CI resource that can be used by bcr-presubmit and bcr-compatibility pipelines.
 CI_RESOURCE_PERCENTAGE = int(os.environ.get('CI_RESOURCE_PERCENTAGE', -1))
 
+# The label added by "@bazel-io skip_check toolchain_registrations", which skips check_toolchain_registrations.
+SKIP_TOOLCHAIN_REGISTRATIONS_LABEL = "skip-toolchain-registrations-check"
+# The exit code of tools/toolchain_registrations.py if a BCR maintainer needs to review the registrations.
+TOOLCHAIN_REGISTRATIONS_REVIEW_EXIT_CODE = 42
+
 
 def fetch_bcr_presubmit_py_command():
     return bazelci.curl_download_command(SCRIPT_URL, "bcr_presubmit.py")
@@ -170,7 +175,7 @@ def get_test_module_task_config(module_name, module_version, bazel_version=None)
     return {}
 
 
-def add_presubmit_jobs(module_name, module_version, task_configs, pipeline_steps, is_test_module=False, overwrite_bazel_version=None, low_priority=False):
+def add_presubmit_jobs(module_name, module_version, task_configs, pipeline_steps, is_test_module=False, overwrite_bazel_version=None, low_priority=False, toolchain_registrations_task=None, toolchain_registrations_steps=None):
     for task_id, task_config in task_configs.items():
         platform_name = get_platform(task_id, task_config)
         platform_label = bazelci.PLATFORMS[platform_name]["emoji-name"]
@@ -181,15 +186,19 @@ def add_presubmit_jobs(module_name, module_version, task_configs, pipeline_steps
         bazel_version = task_config.get("bazel", "")
         if bazel_version and not overwrite_bazel_version:
             label = f":bazel:{bazel_version} - {label}"
+        check_toolchain_registrations = task_id == toolchain_registrations_task
+        if check_toolchain_registrations:
+            label += " + toolchain registrations"
         command = (
-            '%s bcr_presubmit.py %s --module_name="%s" --module_version="%s" --task=%s %s'
+            '%s bcr_presubmit.py %s --module_name="%s" --module_version="%s" --task=%s %s %s'
             % (
                 bazelci.PLATFORMS[platform_name]["python"],
                 "test_module_runner" if is_test_module else "anonymous_module_runner",
                 module_name,
                 module_version,
                 task_id,
-                "--overwrite_bazel_version=%s" % overwrite_bazel_version if overwrite_bazel_version else ""
+                "--overwrite_bazel_version=%s" % overwrite_bazel_version if overwrite_bazel_version else "",
+                "--check_toolchain_registrations" if check_toolchain_registrations else "",
             )
         )
         commands = [bazelci.fetch_ci_scripts_command(), fetch_bcr_presubmit_py_command(), command]
@@ -200,7 +209,100 @@ def add_presubmit_jobs(module_name, module_version, task_configs, pipeline_steps
             queue = bazelci.PLATFORMS[platform_name].get("queue", "default")
             concurrency = 5 if concurrency is None else min(5, concurrency)
             concurrency_group = f"bcr-presubmit-test-queue-{queue}-low-priority"
-        pipeline_steps.append(bazelci.create_step(label, commands, platform_name, concurrency=concurrency, concurrency_group=concurrency_group, priority=-100 if low_priority else None))
+        step = bazelci.create_step(label, commands, platform_name, concurrency=concurrency, concurrency_group=concurrency_group, priority=-100 if low_priority else None)
+        (toolchain_registrations_steps if check_toolchain_registrations else pipeline_steps).append(step)
+
+
+def bazel_version_rank(bazel_version):
+    """Returns a key that sorts Bazel versions from presubmit.yml files from oldest to newest."""
+    symbolic_versions = ["latest", "last_rc", "rolling", "last_green"]
+    if bazel_version in symbolic_versions:
+        return (1, symbolic_versions.index(bazel_version))
+    return (0, tuple(int(number) for number in re.findall(r"\d+", bazel_version)))
+
+
+def select_toolchain_registrations_task(anonymous_module_tasks, test_module_tasks):
+    """Selects the task whose job also checks the module's toolchain registrations after its build and tests.
+
+    Prefers anonymous module tasks, which use the module like any dependent, then Linux, then the newest Bazel
+    version, since the check runs Bazel at head in the task's workspace.
+
+    Returns:
+      A (task ID, whether it's a test module task) pair, or None if there are no tasks.
+    """
+    for tasks, is_test_module in ((anonymous_module_tasks, False), (test_module_tasks, True)):
+        if not tasks:
+            continue
+
+        def rank(task_id):
+            task_config = tasks[task_id]
+            is_linux = not get_platform(task_id, task_config).startswith(("macos", "windows"))
+            return (is_linux, bazel_version_rank(str(task_config.get("bazel", ""))))
+
+        # max() returns the first of several tasks with the same rank.
+        return max(tasks, key=rank), is_test_module
+    return None
+
+
+def check_toolchain_registrations(module_name, module_version, workspace):
+    """Checks that the module's non-dev toolchain registrations are for types it owns.
+
+    Runs after the build and tests of a presubmit job, in its workspace and with the same startup options. The check
+    uses Bazel at head, which not every module supports, so it doesn't fail the job. If it finds registrations for
+    types the module doesn't own, it annotates the build and adds a block step that waits for a review by a BCR
+    maintainer.
+    """
+    bazelci.print_expanded_group(":bazel: Check toolchain registrations")
+    tool = BCR_REPO_DIR.joinpath("tools", "toolchain_registrations.py")
+    if not tool.exists():
+        bazelci.eprint(f"Skipping the check since {tool} doesn't exist in this checkout.")
+        return
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(tool),
+            f"--registry={BCR_REPO_DIR}",
+            f"--check={module_name}@{module_version}",
+            f"--workspace={workspace}",
+        ]
+        + [f"--bazel_startup_option={option}" for option in bazelci.common_startup_flags()],
+        capture_output=True,
+        text=True,
+    )
+    print(result.stdout, flush=True)
+    bazelci.eprint(result.stderr)
+    if result.returncode == 0:
+        return
+    if result.returncode != TOOLCHAIN_REGISTRATIONS_REVIEW_EXIT_CODE:
+        bazelci.eprint(f"The toolchain registrations check failed with exit code {result.returncode}.")
+        return
+    annotation = f"**Toolchain registrations of {module_name}@{module_version} need a review by a BCR maintainer:**\n```\n{result.stdout.strip()}\n```\n"
+    try:
+        subprocess.run(
+            [
+                "buildkite-agent",
+                "annotate",
+                "--style=warning",
+                f"--context=toolchain-registrations-{module_name}-{module_version}",
+            ],
+            input=annotation,
+            text=True,
+        )
+    except OSError as e:
+        bazelci.eprint(f"Failed to annotate the build: {e}")
+    # Buildkite inserts the block step right after this job, which comes after the other presubmit jobs.
+    block_step = {
+        "block": f"Wait on BCR maintainer review of the toolchain registrations of {module_name}@{module_version}",
+        "blocked_state": "running",
+    }
+    try:
+        subprocess.run(
+            ["buildkite-agent", "pipeline", "upload"],
+            input=yaml.dump({"steps": [block_step]}).encode(),
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as e:
+        error(f"Failed to add a block step for the toolchain registrations: {e}")
 
 
 def get_platform(task_id, task_config):
@@ -570,12 +672,14 @@ def main(argv=None):
     anonymous_module_runner.add_argument("--module_version", type=str)
     anonymous_module_runner.add_argument("--overwrite_bazel_version", type=str)
     anonymous_module_runner.add_argument("--task", type=str)
+    anonymous_module_runner.add_argument("--check_toolchain_registrations", action="store_true")
 
     test_module_runner = subparsers.add_parser("test_module_runner")
     test_module_runner.add_argument("--module_name", type=str)
     test_module_runner.add_argument("--module_version", type=str)
     test_module_runner.add_argument("--overwrite_bazel_version", type=str)
     test_module_runner.add_argument("--task", type=str)
+    test_module_runner.add_argument("--check_toolchain_registrations", action="store_true")
 
     args = parser.parse_args(argv)
 
@@ -587,29 +691,65 @@ def main(argv=None):
         pr_labels = get_labels_from_pr()
         low_priority = "low-ci-priority" in pr_labels
         pipeline_steps = []
+        # The jobs that also check toolchain registrations come after all other jobs, so that the block steps they add
+        # don't hold back other jobs.
+        toolchain_registrations_steps = []
         for module_name, module_version in modules:
-            previous_size = len(pipeline_steps)
-            configs = get_anonymous_module_task_config(module_name, module_version)
-            add_presubmit_jobs(module_name, module_version, configs.get("tasks", {}), pipeline_steps, low_priority=low_priority)
-            configs = get_test_module_task_config(module_name, module_version)
-            add_presubmit_jobs(module_name, module_version, configs.get("tasks", {}), pipeline_steps, is_test_module=True, low_priority=low_priority)
+            previous_size = len(pipeline_steps) + len(toolchain_registrations_steps)
+            anonymous_module_tasks = get_anonymous_module_task_config(module_name, module_version).get("tasks", {})
+            test_module_tasks = get_test_module_task_config(module_name, module_version).get("tasks", {})
+            toolchain_registrations_task = None
+            if SKIP_TOOLCHAIN_REGISTRATIONS_LABEL in pr_labels:
+                bazelci.eprint(f"Skipping the toolchain registrations check because of the '{SKIP_TOOLCHAIN_REGISTRATIONS_LABEL}' label.")
+            else:
+                toolchain_registrations_task = select_toolchain_registrations_task(anonymous_module_tasks, test_module_tasks)
+            add_presubmit_jobs(
+                module_name,
+                module_version,
+                anonymous_module_tasks,
+                pipeline_steps,
+                low_priority=low_priority,
+                toolchain_registrations_task=toolchain_registrations_task[0] if toolchain_registrations_task and not toolchain_registrations_task[1] else None,
+                toolchain_registrations_steps=toolchain_registrations_steps,
+            )
+            add_presubmit_jobs(
+                module_name,
+                module_version,
+                test_module_tasks,
+                pipeline_steps,
+                is_test_module=True,
+                low_priority=low_priority,
+                toolchain_registrations_task=toolchain_registrations_task[0] if toolchain_registrations_task and toolchain_registrations_task[1] else None,
+                toolchain_registrations_steps=toolchain_registrations_steps,
+            )
 
-            if len(pipeline_steps) == previous_size:
+            if len(pipeline_steps) + len(toolchain_registrations_steps) == previous_size:
                 error("No pipeline steps generated for %s@%s. Please check the configuration." % (module_name, module_version))
 
-        if should_wait_bcr_maintainer_review(modules, pr_labels):
-            pipeline_steps.insert(0, {"block": "Wait on BCR maintainer review", "blocked_state": "running"})
+        pipeline_steps.extend(toolchain_registrations_steps)
+        wait_for_approval = should_wait_bcr_maintainer_review(modules, pr_labels)
+        if wait_for_approval:
+            pipeline_steps.insert(0, {"block": "Wait on BCR maintainer review", "blocked_state": "running", "key": "wait_for_approval"})
+        # Explicit dependencies keep these jobs from waiting for the block steps added by the ones before them.
+        for step in toolchain_registrations_steps:
+            step["depends_on"] = "wait_for_approval" if wait_for_approval else []
 
         upload_jobs_to_pipeline(pipeline_steps)
     elif args.subparsers_name == "anonymous_module_runner":
         repo_location = create_anonymous_repo(args.module_name, args.module_version)
         config_file = get_presubmit_yml(args.module_name, args.module_version)
         maybe_enable_bazelisk_migrate(args.module_name, args.module_version, args.overwrite_bazel_version, args.task, config_file)
-        return run_test(repo_location, config_file, args.task, args.overwrite_bazel_version)
+        return_code = run_test(repo_location, config_file, args.task, args.overwrite_bazel_version)
+        if args.check_toolchain_registrations:
+            check_toolchain_registrations(args.module_name, args.module_version, repo_location)
+        return return_code
     elif args.subparsers_name == "test_module_runner":
         repo_location, config_file = prepare_test_module_repo(args.module_name, args.module_version, args.overwrite_bazel_version)
         maybe_enable_bazelisk_migrate(args.module_name, args.module_version, args.overwrite_bazel_version, args.task, config_file)
-        return run_test(repo_location, config_file, args.task, args.overwrite_bazel_version)
+        return_code = run_test(repo_location, config_file, args.task, args.overwrite_bazel_version)
+        if args.check_toolchain_registrations:
+            check_toolchain_registrations(args.module_name, args.module_version, repo_location)
+        return return_code
     else:
         parser.print_help()
         return 2
