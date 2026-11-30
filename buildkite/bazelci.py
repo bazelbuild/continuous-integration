@@ -4109,7 +4109,7 @@ def upload_project_pipeline_step(
         pipeline_command += " --file_config=" + shlex.quote(file_config)
     if git_commit:
         pipeline_command += " --git_commit=" + shlex.quote(git_commit)
-    pipeline_command += " | tee /dev/tty | buildkite-agent pipeline upload"
+    pipeline_command += " | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation"
 
     return create_step(
         label="Setup {0}".format(project_name),

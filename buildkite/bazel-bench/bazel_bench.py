@@ -474,7 +474,7 @@ def main(args=None):
 
     bazelci.eprint(yaml.dump({"steps": bazel_bench_ci_steps}))
     subprocess.run(
-        ["buildkite-agent", "pipeline", "upload"],
+        ["buildkite-agent", "pipeline", "upload", "--no-interpolation"],
         input=yaml.dump({"steps": bazel_bench_ci_steps}, encoding="utf-8"))
 
 
