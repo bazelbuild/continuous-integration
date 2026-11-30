@@ -58,7 +58,7 @@ IF "%BUILDKITE_PIPELINE_SLUG%"=="google-rules-java-presubmit" SET BUILDKITE_GIT_
 
 Write-Host "Creating Buildkite agent pre-exit hook..."
 $buildkite_preexit_hook = @"
-wmic pagefile list /format:list
+powershell -NoProfile -Command "Get-CimInstance -ClassName Win32_PageFileUsage | Format-List"
 "@
 [System.IO.File]::WriteAllLines("c:\buildkite\hooks\pre-exit.bat", $buildkite_preexit_hook)
 
