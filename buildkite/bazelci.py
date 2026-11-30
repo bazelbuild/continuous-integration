@@ -1548,6 +1548,20 @@ def use_bazelisk_migrate():
     return is_trueish(os.environ.get("USE_BAZELISK_MIGRATE"))
 
 
+PROTECTED_ENV_VAR_PREFIXES = ("BUILDKITE_", "BAZELCI_")
+
+
+def apply_task_environment(task_env):
+    """Applies environment variables from task_config while ignoring protected prefixes."""
+    for key, value in (task_env or {}).items():
+        if key.upper().startswith(PROTECTED_ENV_VAR_PREFIXES):
+            eprint(f"Ignoring protected environment variable from task config: {key}")
+            continue
+        # We have to explicitly convert the value to a string, because sometimes YAML tries to
+        # be smart and converts strings like "true" and "false" to booleans.
+        os.environ[key] = os.path.expandvars(str(value))
+
+
 def is_downstream_pipeline():
     """
     Return true if BAZELCI_DOWNSTREAM_PIPELINE is set
@@ -1697,10 +1711,7 @@ def execute_commands(
         for e in ("ANDROID_HOME", "ANDROID_NDK_HOME"):
             os.environ.pop(e, None)
 
-    for key, value in task_config.get("environment", {}).items():
-        # We have to explicitly convert the value to a string, because sometimes YAML tries to
-        # be smart and converts strings like "true" and "false" to booleans.
-        os.environ[key] = os.path.expandvars(str(value))
+    apply_task_environment(task_config.get("environment"))
 
     # Avoid "Network is unreachable" errors in IPv6-only environments
     for e in ("COURSIER_OPTS", "JAVA_TOOL_OPTIONS", "SSL_CERT_FILE"):
