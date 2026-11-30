@@ -535,3 +535,64 @@ test('@bazel-io review: ignores comments that are not exactly the command', asyn
 
   assert.deepEqual(calls, []);
 });
+
+test('reviewPR: refuses to approve or merge when a PR touches a module path containing @', async () => {
+  const octokit = fakeReviewOctokit({ prAuthor: 'contributor' });
+  octokit.rest.pulls.listFiles = async () => ({
+    data: [{ filename: 'modules/foo@evil/1.0.0/MODULE.bazel' }],
+  });
+
+  const result = await reviewPR(octokit, 'owner', 'repo', 1);
+
+  assert.equal(result.merged, false);
+  assert.match(result.message, /Invalid module name/);
+  assert.deepEqual(octokit.calls.createReview, []);
+  assert.deepEqual(octokit.calls.merge, []);
+});
+
+test('reviewPR: refuses to approve or merge when an invalid module path accompanies a valid module', async () => {
+  const octokit = fakeReviewOctokit({ prAuthor: 'contributor' });
+  octokit.rest.pulls.listFiles = async () => ({
+    data: [
+      { filename: 'modules/foo/1.0.0/MODULE.bazel' },
+      { filename: 'modules/foo@x y/1.0.0/MODULE.bazel' },
+    ],
+  });
+
+  const result = await reviewPR(octokit, 'owner', 'repo', 1);
+
+  assert.equal(result.merged, false);
+  assert.match(result.message, /Invalid module name/);
+  assert.deepEqual(octokit.calls.createReview, []);
+  assert.deepEqual(octokit.calls.merge, []);
+});
+
+test('reviewPR: refuses to approve or merge when a PR touches an invalid version directory', async () => {
+  const octokit = fakeReviewOctokit({ prAuthor: 'contributor' });
+  octokit.rest.pulls.listFiles = async () => ({
+    data: [{ filename: 'modules/foo/1.0@evil/MODULE.bazel' }],
+  });
+
+  const result = await reviewPR(octokit, 'owner', 'repo', 1);
+
+  assert.equal(result.merged, false);
+  assert.match(result.message, /Invalid module version/);
+  assert.deepEqual(octokit.calls.createReview, []);
+  assert.deepEqual(octokit.calls.merge, []);
+});
+
+test('reviewPR: allows valid non-version files inside a valid module directory', async () => {
+  const octokit = fakeReviewOctokit({ prAuthor: 'contributor' });
+  octokit.rest.pulls.listFiles = async () => ({
+    data: [
+      { filename: 'modules/foo/1.0.0/MODULE.bazel' },
+      { filename: 'modules/foo/README.md' },
+    ],
+  });
+
+  const result = await reviewPR(octokit, 'owner', 'repo', 1);
+
+  assert.equal(result.merged, true);
+  assert.equal(octokit.calls.createReview.length, 1);
+  assert.equal(octokit.calls.merge.length, 1);
+});
