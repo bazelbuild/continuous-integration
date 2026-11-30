@@ -2,8 +2,15 @@ const { getInput, setFailed } = require('@actions/core');
 const { context, getOctokit } = require("@actions/github");
 const path = require('path');
 
+// Matches Bazel's RepositoryName.VALID_MODULE_NAME:
+// https://bazel.build/rules/lib/globals/module#module
+// https://github.com/bazelbuild/bazel/blob/master/src/main/java/com/google/devtools/build/lib/cmdline/RepositoryName.java
 const MODULE_NAME_REGEX = /^[a-z]([a-z0-9._-]*[a-z0-9])?$/;
-const MODULE_VERSION_REGEX = /^[A-Za-z0-9]+(?:[._+-][A-Za-z0-9]+)*$/;
+
+// Matches Bazel's Version.PATTERN with non-empty dot-separated release/prerelease identifiers:
+// https://bazel.build/external/module#version_format
+// https://github.com/bazelbuild/bazel/blob/master/src/main/java/com/google/devtools/build/lib/bazel/bzlmod/Version.java
+const MODULE_VERSION_REGEX = /^[a-zA-Z0-9]+(?:\.[a-zA-Z0-9]+)*(?:-[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?(?:\+[a-zA-Z0-9.-]+)?$/;
 
 class InvalidModulePathError extends Error {
   constructor(message) {
