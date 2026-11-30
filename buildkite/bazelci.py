@@ -1548,7 +1548,7 @@ def use_bazelisk_migrate():
     return is_trueish(os.environ.get("USE_BAZELISK_MIGRATE"))
 
 
-PROTECTED_ENV_VAR_PREFIXES = ("BUILDKITE_", "BAZELCI_")
+PROTECTED_ENV_VAR_PREFIXES = ("BUILDKITE_",)
 
 
 def apply_task_environment(task_env):
