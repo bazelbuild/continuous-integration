@@ -32,7 +32,7 @@ GITCFG
 function sanitize_mirrors_root() {
     local root_dir="$1"
     # Reject any symlinks inside the unpacked mirror tree.
-    if find "${root_dir}" -type l | grep -q .; then
+    if [[ -n "$(find "${root_dir}" -type l -print -quit)" ]]; then
         echo "❌ Symlinks found in unpacked mirror tree; aborting." >&2
         exit 1
     fi
@@ -57,8 +57,8 @@ function mirror() {
     if [[ -d $remote_name ]]; then
         echo "--- Updating $repo in $remote_name"
         sanitize_bare_repo "${remote_name}"
-        git "${GIT_SAFE_OPTS[@]}" -C "${remote_name}" config remote.origin.url "${repo}"
-        git "${GIT_SAFE_OPTS[@]}" -C "${remote_name}" config remote.origin.fetch "+refs/heads/*:refs/heads/*"
+        git "${GIT_SAFE_OPTS[@]}" -C "${remote_name}" config -- remote.origin.url "${repo}"
+        git "${GIT_SAFE_OPTS[@]}" -C "${remote_name}" config -- remote.origin.fetch "+refs/heads/*:refs/heads/*"
         git "${GIT_SAFE_OPTS[@]}" -C "${remote_name}" fetch --prune --tags
     else
         echo "+++ Cloning $repo into $remote_name"

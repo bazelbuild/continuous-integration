@@ -13,18 +13,102 @@ Add-Type -AssemblyName "System.IO.Compression.FileSystem"
 
 function Write-SerialLog($msg) {
     $port = New-Object System.IO.Ports.SerialPort COM1,9600,None,8,one
-    $port.Open()
-    $port.WriteLine("[setup-windows.ps1]: $msg")
-    $port.Close()
+    try {
+        $port.Open()
+        foreach ($line in ($msg -split "`r?`n")) {
+            $port.WriteLine("[setup-windows.ps1]: $line")
+        }
+    } finally {
+        if ($port.IsOpen) {
+            $port.Close()
+        }
+    }
+}
+
+function Write-SerialLogFileTail($pattern, $tailLines = 40) {
+    $file = Get-ChildItem -Path $pattern -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending |
+        Select-Object -First 1
+    if (-not $file) {
+        return
+    }
+    $queue = New-Object 'System.Collections.Generic.Queue[string]'
+    $fs = [System.IO.File]::Open(
+        $file.FullName,
+        [System.IO.FileMode]::Open,
+        [System.IO.FileAccess]::Read,
+        [System.IO.FileShare]::ReadWrite
+    )
+    try {
+        $sr = New-Object System.IO.StreamReader($fs)
+        try {
+            while (($line = $sr.ReadLine()) -ne $null) {
+                if ($queue.Count -ge $tailLines) {
+                    $null = $queue.Dequeue()
+                }
+                $queue.Enqueue($line)
+            }
+        } finally {
+            $sr.Dispose()
+        }
+    } finally {
+        $fs.Dispose()
+    }
+    if ($queue.Count -gt 0) {
+        $tail = ($queue.ToArray() -join "`n")
+        Write-SerialLog "--- Tail of $($file.FullName) ---`n$tail"
+    }
+}
+
+trap {
+    $err = $_
+    $lineNum = $err.InvocationInfo.ScriptLineNumber
+    $lineText = if ($err.InvocationInfo.Line) { $err.InvocationInfo.Line.Trim() } else { "" }
+    Write-SerialLog "ERROR: setup-windows.ps1 failed at line ${lineNum}: $($err.Exception.Message)"
+    if ($lineText) {
+        Write-SerialLog "ERROR: Failing command: $lineText"
+    }
+    try {
+        Write-SerialLogFileTail "c:\setup-stderr-*.log" 40
+        Write-SerialLogFileTail "c:\setup-stdout-*.log" 40
+    } catch {
+        Write-SerialLog "ERROR: Failed to read setup logs: $($_.Exception.Message)"
+    }
+    Write-SerialLog "FATAL: setup-windows.ps1 aborted."
+    exit 1
 }
 
 ## If choco is already installed, this is the second time the VM starts up (or an incremental image refresh),
 ## refresh the Git mirrors, run GCESysprep, and then shutdown.
+function Sanitize-GitMirrors($mirrorRoot) {
+    if (-not (Test-Path $mirrorRoot)) {
+        return
+    }
+    $reparse = Get-ChildItem -Path $mirrorRoot -Recurse -Force -Attributes ReparsePoint -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($reparse) {
+        throw "Symlinks or reparse points found in ${mirrorRoot}; aborting."
+    }
+    Get-ChildItem -Path $mirrorRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+        $hooksDir = Join-Path $_.FullName "hooks"
+        if (Test-Path $hooksDir) { Remove-Item -Recurse -Force $hooksDir }
+        $cfgPath = Join-Path $_.FullName "config"
+        if (Test-Path $cfgPath) {
+            $remoteUrl = (& git config --file $cfgPath --get remote.origin.url 2>$null)
+            $safeCfg = "[core]`n`trepositoryformatversion = 0`n`tfilemode = false`n`tbare = true`n[pack]`n`tcompression = 9`n"
+            [System.IO.File]::WriteAllText($cfgPath, $safeCfg)
+            if ($remoteUrl -match '^(https://|git@[A-Za-z0-9][A-Za-z0-9._-]*:)') {
+                & git config --file $cfgPath -- remote.origin.url $remoteUrl
+                & git config --file $cfgPath -- remote.origin.fetch "+refs/heads/*:refs/heads/*"
+            }
+        }
+    }
+}
+
 if (Get-Command choco -ErrorAction SilentlyContinue) {
     Write-SerialLog "choco is already installed, refreshing Git mirrors, running GCESysprep and then shutdown..."
-    & git config --system safe.bareRepository all
     $mirror_root = "c:\buildkite\bazelbuild"
     if (Test-Path $mirror_root) {
+        Sanitize-GitMirrors $mirror_root
         $repos = @(Get-ChildItem -Path $mirror_root -Directory)
         $batchSize = 8
         for ($i = 0; $i -lt $repos.Count; $i += $batchSize) {
@@ -32,8 +116,8 @@ if (Get-Command choco -ErrorAction SilentlyContinue) {
             $procs = @()
             foreach ($repo in $repos[$i..$end]) {
                 $dir = $repo.FullName
-                & git --git-dir="$dir" config remote.origin.fetch "+refs/heads/*:refs/heads/*"
-                $procs += Start-Process -FilePath "git.exe" -ArgumentList "--git-dir=`"$dir`" fetch --prune --tags origin" -NoNewWindow -PassThru
+                & git -c safe.bareRepository=all -c core.fsmonitor=false -c core.sshCommand=false --git-dir="$dir" config -- remote.origin.fetch "+refs/heads/*:refs/heads/*"
+                $procs += Start-Process -FilePath "git.exe" -ArgumentList "-c safe.bareRepository=all -c core.fsmonitor=false -c core.sshCommand=false --git-dir=`"$dir`" fetch --prune --tags origin" -NoNewWindow -PassThru
             }
             if ($procs.Count -gt 0) {
                 $procs | Wait-Process
@@ -343,21 +427,7 @@ $bazelbuild_root = "c:\buildkite"
 Write-Host "Unpacking Git snapshot..."
 Expand-Archive -LiteralPath $bazelbuild_zip -DestinationPath $bazelbuild_root -Force
 Remove-Item $bazelbuild_zip
-# Defense-in-depth: strip hooks and rewrite bare-repo configs in unpacked Git mirrors.
-Get-ChildItem -Path "${bazelbuild_root}\bazelbuild" -Directory -ErrorAction SilentlyContinue | ForEach-Object {
-    $hooksDir = Join-Path $_.FullName "hooks"
-    if (Test-Path $hooksDir) { Remove-Item -Recurse -Force $hooksDir }
-    $cfgPath = Join-Path $_.FullName "config"
-    if (Test-Path $cfgPath) {
-        $remoteUrl = (& git config --file $cfgPath --get remote.origin.url 2>$null)
-        $safeCfg = "[core]`n`trepositoryformatversion = 0`n`tfilemode = false`n`tbare = true`n[pack]`n`tcompression = 9`n"
-        [System.IO.File]::WriteAllText($cfgPath, $safeCfg)
-        if ($remoteUrl) {
-            & git config --file $cfgPath remote.origin.url $remoteUrl
-            & git config --file $cfgPath remote.origin.fetch "+refs/heads/*:refs/heads/*"
-        }
-    }
-}
+Sanitize-GitMirrors "${bazelbuild_root}\bazelbuild"
 
 ## Download and install the Buildkite agent.
 Write-SerialLog "Installing Buildkite agent and NSSM service..."
