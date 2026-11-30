@@ -66,8 +66,11 @@ if (Get-Command choco -ErrorAction SilentlyContinue) {
             }
             Remove-Item "c:\temp\bazel", "c:\temp\bazel_root" -Recurse -Force -ErrorAction Ignore
             $ErrorActionPreference = "Stop"
-            $status = if ($fetch_exit -eq 0) { "succeeded" } else { "failed" }
-            Write-SerialLog "Bazel repository cache warm-up $status (exit $fetch_exit), cache size: $cache_mb MB"
+            if ($fetch_exit -ne 0) {
+                Write-SerialLog "ERROR: Bazel repository cache warm-up failed (exit $fetch_exit)"
+                exit 1
+            }
+            Write-SerialLog "Bazel repository cache warm-up succeeded (exit 0), cache size: $cache_mb MB"
         }
         Import-Module NTFSSecurity
         Add-NTFSAccess -Path "C:\buildkite" -Account "b" -AccessRights FullControl

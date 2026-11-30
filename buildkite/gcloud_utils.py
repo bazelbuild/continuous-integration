@@ -76,7 +76,9 @@ def print_pretty_logs(instance_name, log):
             print(lines)
 
 
-def tail_serial_console(instance_name, project, zone, start=None, until=None, deadline=None):
+def tail_serial_console(
+    instance_name, project, zone, start=None, until=None, deadline=None, error_prefix=None
+):
     next_start = start if start else "0"
     while True:
         try:
@@ -98,6 +100,11 @@ def tail_serial_console(instance_name, project, zone, start=None, until=None, de
                 gcloud.debug("stderr: " + e.stderr)
             break
         print_pretty_logs(instance_name, result.stdout)
+        if error_prefix:
+            for line in prettify_logs(instance_name, result.stdout, with_prefix=False):
+                stripped = line.strip()
+                if stripped.startswith(error_prefix):
+                    raise RuntimeError(f"{instance_name}: {stripped}")
         next_start = re.search(r"--start=(\d*)", result.stderr).group(1)
         if until and until in result.stdout:
             gcloud.debug('tail_serial_console: Done, because found string "{}"'.format(until))
