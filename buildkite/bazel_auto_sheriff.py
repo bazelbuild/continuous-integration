@@ -379,6 +379,8 @@ class BuildInfoAnalyzer(threading.Thread):
             self._get_main_build_result()
             self._analyze()
         except Exception as ex:
+            if not self.main_result or "tasks" not in self.main_result:
+                self.main_result = {"tasks": {}}
             self._log("SERIOUS", f"Failed to analyze {self.project}: {ex}")
 
 

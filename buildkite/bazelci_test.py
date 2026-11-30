@@ -1705,21 +1705,32 @@ class BuildkiteClientAuthTest(unittest.TestCase):
             url,
             "https://api.buildkite.com/v2/builds?state[]=running&per_page=100",
         )
+        self.assertEqual(
+            client._build_url_with_params(
+                "https://api.buildkite.com/v2/builds?branch=master",
+                [("per_page", "100")],
+            ),
+            "https://api.buildkite.com/v2/builds?branch=master&per_page=100",
+        )
         self.assertNotIn("access_token", url)
         self.assertNotIn("bkua_secret_token", url)
 
     def test_get_url_response_uses_authorization_header(self):
         client = self._make_client()
         fake_response = mock.MagicMock()
-        fake_response.read.return_value = b'{"ok": true}'
+        fake_response.status_code = 200
+        fake_response.ok = True
+        fake_response.content = b'{"ok": true}'
         fake_response.headers = {}
-        with mock.patch("urllib.request.urlopen", return_value=fake_response) as mock_open:
+        with mock.patch("requests.get", return_value=fake_response) as mock_get:
             body, next_url = client._get_url_response("https://api.buildkite.com/v2/test")
         self.assertEqual(body, '{"ok": true}')
         self.assertIsNone(next_url)
-        request = mock_open.call_args[0][0]
-        self.assertEqual(request.full_url, "https://api.buildkite.com/v2/test")
-        self.assertEqual(request.get_header("Authorization"), "Bearer bkua_secret_token")
+        self.assertEqual(mock_get.call_args[0][0], "https://api.buildkite.com/v2/test")
+        self.assertEqual(
+            mock_get.call_args[1]["headers"],
+            {"Authorization": "Bearer bkua_secret_token"},
+        )
 
     def test_trigger_new_build_uses_authorization_header(self):
         client = self._make_client()

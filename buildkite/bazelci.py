@@ -933,28 +933,26 @@ class BuildkiteClient(object):
         return {"Authorization": f"Bearer {self._token}"}
 
     def _get_url_response(self, full_url, retries=5):
-        """Returns the urllib response for the given URL and query parameters."""
+        """Returns the response body and next pagination URL for the given URL."""
         for attempt in range(retries):
-            try:
-                request = urllib.request.Request(full_url, headers=self._auth_headers())
-                response = urllib.request.urlopen(request)
-                return response.read().decode("utf-8", "ignore"), self._get_next_page_url(response.headers)
-            except urllib.error.HTTPError as ex:
-                # Handle specific error codes
-                if ex.code == 429:  # Too Many Requests
-                    retry_after = ex.headers.get("RateLimit-Reset")
-                    if retry_after:
-                        wait_time = int(retry_after)
-                    else:
-                        wait_time = 2**attempt  # Exponential backoff if no RateLimit-Reset header
-
-                    time.sleep(wait_time)
+            response = requests.get(full_url, headers=self._auth_headers())
+            if response.status_code == 429:  # Too Many Requests
+                retry_after = response.headers.get("RateLimit-Reset")
+                if retry_after:
+                    wait_time = int(retry_after)
                 else:
-                    raise BuildkiteException(
-                        "Failed to open {}: {} - {}".format(
-                            self._strip_token(full_url), ex.code, ex.reason
-                        )
+                    wait_time = 2**attempt  # Exponential backoff if no RateLimit-Reset header
+                time.sleep(wait_time)
+                continue
+            if not response.ok:
+                raise BuildkiteException(
+                    "Failed to open {}: {} - {}".format(
+                        self._strip_token(full_url), response.status_code, response.reason
                     )
+                )
+            return response.content.decode("utf-8", "ignore"), self._get_next_page_url(
+                response.headers
+            )
 
         raise BuildkiteException(
             f"Failed to open {self._strip_token(full_url)} after {retries} retries."
