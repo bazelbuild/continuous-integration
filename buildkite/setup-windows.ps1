@@ -13,69 +13,9 @@ Add-Type -AssemblyName "System.IO.Compression.FileSystem"
 
 function Write-SerialLog($msg) {
     $port = New-Object System.IO.Ports.SerialPort COM1,9600,None,8,one
-    try {
-        $port.Open()
-        foreach ($line in ($msg -split "`r?`n")) {
-            $port.WriteLine("[setup-windows.ps1]: $line")
-        }
-    } finally {
-        if ($port.IsOpen) {
-            $port.Close()
-        }
-    }
-}
-
-function Write-SerialLogFileTail($pattern, $tailLines = 40) {
-    $file = Get-ChildItem -Path $pattern -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime -Descending |
-        Select-Object -First 1
-    if (-not $file) {
-        return
-    }
-    $queue = New-Object 'System.Collections.Generic.Queue[string]'
-    $fs = [System.IO.File]::Open(
-        $file.FullName,
-        [System.IO.FileMode]::Open,
-        [System.IO.FileAccess]::Read,
-        [System.IO.FileShare]::ReadWrite
-    )
-    try {
-        $sr = New-Object System.IO.StreamReader($fs)
-        try {
-            while (($line = $sr.ReadLine()) -ne $null) {
-                if ($queue.Count -ge $tailLines) {
-                    $null = $queue.Dequeue()
-                }
-                $queue.Enqueue($line)
-            }
-        } finally {
-            $sr.Dispose()
-        }
-    } finally {
-        $fs.Dispose()
-    }
-    if ($queue.Count -gt 0) {
-        $tail = ($queue.ToArray() -join "`n")
-        Write-SerialLog "--- Tail of $($file.FullName) ---`n$tail"
-    }
-}
-
-trap {
-    $err = $_
-    $lineNum = $err.InvocationInfo.ScriptLineNumber
-    $lineText = if ($err.InvocationInfo.Line) { $err.InvocationInfo.Line.Trim() } else { "" }
-    Write-SerialLog "ERROR: setup-windows.ps1 failed at line ${lineNum}: $($err.Exception.Message)"
-    if ($lineText) {
-        Write-SerialLog "ERROR: Failing command: $lineText"
-    }
-    try {
-        Write-SerialLogFileTail "c:\setup-stderr-*.log" 40
-        Write-SerialLogFileTail "c:\setup-stdout-*.log" 40
-    } catch {
-        Write-SerialLog "ERROR: Failed to read setup logs: $($_.Exception.Message)"
-    }
-    Write-SerialLog "FATAL: setup-windows.ps1 aborted."
-    exit 1
+    $port.Open()
+    $port.WriteLine("[setup-windows.ps1]: $msg")
+    $port.Close()
 }
 
 ## If choco is already installed, this is the second time the VM starts up (or an incremental image refresh),
@@ -403,6 +343,21 @@ $bazelbuild_root = "c:\buildkite"
 Write-Host "Unpacking Git snapshot..."
 Expand-Archive -LiteralPath $bazelbuild_zip -DestinationPath $bazelbuild_root -Force
 Remove-Item $bazelbuild_zip
+# Defense-in-depth: strip hooks and rewrite bare-repo configs in unpacked Git mirrors.
+Get-ChildItem -Path "${bazelbuild_root}\bazelbuild" -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+    $hooksDir = Join-Path $_.FullName "hooks"
+    if (Test-Path $hooksDir) { Remove-Item -Recurse -Force $hooksDir }
+    $cfgPath = Join-Path $_.FullName "config"
+    if (Test-Path $cfgPath) {
+        $remoteUrl = (& git config --file $cfgPath --get remote.origin.url 2>$null)
+        $safeCfg = "[core]`n`trepositoryformatversion = 0`n`tfilemode = false`n`tbare = true`n[pack]`n`tcompression = 9`n"
+        [System.IO.File]::WriteAllText($cfgPath, $safeCfg)
+        if ($remoteUrl) {
+            & git config --file $cfgPath remote.origin.url $remoteUrl
+            & git config --file $cfgPath remote.origin.fetch "+refs/heads/*:refs/heads/*"
+        }
+    }
+}
 
 ## Download and install the Buildkite agent.
 Write-SerialLog "Installing Buildkite agent and NSSM service..."
