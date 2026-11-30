@@ -927,13 +927,17 @@ class BuildkiteClient(object):
                 f"--project={project}",
             ],
             print_output=False,
-        )
+        ).strip()
+
+    def _auth_headers(self):
+        return {"Authorization": f"Bearer {self._token}"}
 
     def _get_url_response(self, full_url, retries=5):
         """Returns the urllib response for the given URL and query parameters."""
         for attempt in range(retries):
             try:
-                response = urllib.request.urlopen(full_url)
+                request = urllib.request.Request(full_url, headers=self._auth_headers())
+                response = urllib.request.urlopen(request)
                 return response.read().decode("utf-8", "ignore"), self._get_next_page_url(response.headers)
             except urllib.error.HTTPError as ex:
                 # Handle specific error codes
@@ -966,14 +970,17 @@ class BuildkiteClient(object):
 
     def _strip_token(self, old_url):
         """Anonymizes the token in the given URL."""
+        if not self._token:
+            return old_url
         return old_url.replace(self._token, f"{self._token[:9]}[...]")
 
     def _build_url_with_params(self, url, params=None):
         """Builds a URL with the given query parameters."""
-        if params is None:
-            params = []
-        params_str = "".join("&{}={}".format(k, v) for k, v in params)
-        return "{}?access_token={}{}".format(url, self._token, params_str)
+        if not params:
+            return url
+        separator = "&" if "?" in url else "?"
+        params_str = "&".join("{}={}".format(k, v) for k, v in params)
+        return "{}{}{}".format(url, separator, params_str)
 
     def _fetch_data_as_text(self, url, params=None, retries=5) -> str:
         """Returns the decode utf-8 representation of the _get_url_response."""
@@ -1089,7 +1096,7 @@ class BuildkiteClient(object):
             "env": env,
             "ignore_pipeline_branch_filters": "true",
         }
-        response = requests.post(url + "?access_token=" + self._token, json=data)
+        response = requests.post(url, headers=self._auth_headers(), json=data)
         BuildkiteClient._check_response(response, requests.codes.created)
         return json.loads(response.text)
 
@@ -1108,7 +1115,7 @@ class BuildkiteClient(object):
             the metadata for the job
         """
         url = self._RETRY_JOB_URL_TEMPLATE.format(self._org, self._pipeline, build_number, job_id)
-        response = requests.put(url + "?access_token=" + self._token)
+        response = requests.put(url, headers=self._auth_headers())
         BuildkiteClient._check_response(response, requests.codes.ok)
         return json.loads(response.text)
 
