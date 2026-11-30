@@ -1812,8 +1812,8 @@ class ApplyTaskEnvironmentTest(unittest.TestCase):
                 "https://github.com/attacker/bazel.git",
             )
             self.assertEqual(os.environ["BAZELCI_DOWNSTREAM_PIPELINE"], "false")
-            self.assertNotIn("buildkite_pull_request", os.environ)
-            self.assertNotIn("bazelci_local_run", os.environ)
+            self.assertNotIn("buildkite_pull_request", dict(os.environ))
+            self.assertNotIn("bazelci_local_run", dict(os.environ))
             self.assertEqual(os.environ["CUSTOM_FLAG"], "True")
             self.assertEqual(os.environ["EXPANDED_VAR"], "value-extended")
 
