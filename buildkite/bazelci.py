@@ -351,38 +351,38 @@ EOL_PLATFORMS = frozenset(
 
 IMAGE_HASHES = {
     "rockylinux8": {
-        "amd64": "sha256:a3a3ab64e044487bb4f4de79c1d9c49fb0962c5df788ffb7214540af8e77ebc2",
-        "arm64": "sha256:2b9a02bf3936565f97a9a6f3f2c069277cc130dc9343bcea5d6a7ff2f6008b4f",
+        "amd64": "sha256:2432a0fa4871e7996d00473e5d2ae58edaf3ed06b6427e633b3fb248515a3ece",
+        "arm64": "sha256:1da18b8ffdbc94ca2aa4ac9c6cc7679438846fd68ed6aacfe9e6ea60804d65b0",
     },
     "rockylinux8-releaser": {
-        "amd64": "sha256:2a61b4a50ea72e02764b54ac119b6dd64f96ae513401f71e1bbdff4470335306",
-        "arm64": "sha256:671ed89d34afaddb86770a7f0a54c7bb3decf91a8e31bbf1f8e33dd8164419b5",
+        "amd64": "sha256:e772bfbe50a74d02a44d0299d50b336dec92db7ee81976482476af900c1aa8f1",
+        "arm64": "sha256:56043ad5b6f14f064a8592f06ea0b4421166e3a97d62e91514c85cff2b27af8a",
     },
     "rockylinux8-java8": {
-        "amd64": "sha256:6b7c65df5b96c891b7b7796e7a0d75eb4eaab3bda3acf4b40e02b9cc691d152b",
-        "arm64": "sha256:5dc9ad02c7e152fb8b7510e5f18723b21171e67a9d8e9a71b262bf72214ea0b1",
+        "amd64": "sha256:5996e6ad9863ed1cf4773276aa3af2218b6b35380f068baf000b429d4a592bb4",
+        "arm64": "sha256:354599df8525dfd2b6968c131c00c6c77b6c8f7cd3faf488207ea6de32a122c9",
     },
     "rockylinux8-java11": {
-        "amd64": "sha256:05f605f1eb3b1aecb9713057a4436a901929fcb8217b464806bb7603d2d0be49",
-        "arm64": "sha256:64bdb00f8a652c248de3abb7df2cc012630dab1998c90cab21b50c2f61e50bd0",
+        "amd64": "sha256:6bef0e6b34f3b74727dc8eb1d86203e00cf325436fd84a86100dbf29d819e713",
+        "arm64": "sha256:ad3ebceb04698dce23bdb705ebd08026dd03bc5a315bcd3e4fe779426df71791",
     },
     "rockylinux8-java11-devtoolset10": {
-        "amd64": "sha256:4a483fa96812c6d20c8d07a783cf59cd02d8364e1831f8fa64221019427c781a",
-        "arm64": "sha256:37ca2a50e2866dac7ac2bec786487702578eb8e89dc058249ced0cd721602f2d",
+        "amd64": "sha256:ff0cc07b05576663700b6cc3f81bfdbfbb966a95973d74458bc84e4dcd36a05e",
+        "arm64": "sha256:45967dd2331a043cd7b1a813a69b88c80b2c17768bc98dc81b841be6305191ba",
     },
     "debian10-java11": {
-        "amd64": "sha256:2cafd5671879a2693dfbb2abb0f5b06e808ba2a22a17b990da6ae8a3e195ed25",
+        "amd64": "sha256:0dc39ba765974299b4aa27ee1fbc1adea110d39814ba071f144a1e9134201e78",
     },
     "debian11-java17": {
         "amd64": "sha256:42da27bb2aa6101b3e03728c0f18e20772e70f708e84d708e4f3a28ea40560d8",
     },
     "debian12": {
-        "amd64": "sha256:fd2576f95180a0fabdddc6154a2dd4af18e8bfd9b6e55f288cd0a72ab2d5019a",
-        "arm64": "sha256:c96553a0acd5728f59539b6690a1810ae29ddd617e10545cc74c5d8722e022d8",
+        "amd64": "sha256:6ebf38b8cf3bb6d46b6eb776b6178e0f1144339df76db4fe114b54449b220c5b",
+        "arm64": "sha256:0d67f3e55aa67a2f3ef4f46bf41aab69b539f83a1277f5053884c5e9f7176797",
     },
     "debian13": {
-        "amd64": "sha256:ae003c171d39bc7164a705c4d8229633f518aaa36fcacf55c8d863f64e16c9f6",
-        "arm64": "sha256:0c63a0d5c11bd40533ff785cb8c25887d740d3acf214d653b14abe7f42ec07ae",
+        "amd64": "sha256:16ba3ed7ab9788d2afe4fdc090029de3e73da0a41ebd4e2c0877f05866cd7597",
+        "arm64": "sha256:31bb129e9efd9f0891f0a34607f348b3f1095099b1c0c59c9572b1340f7fe405",
     },
     "ubuntu1604-java8": {
         "amd64": "sha256:9e5e7c5383c4a8e919d02fd81d7197bd76e912b465511dab7b45336ca3b193d0",
@@ -399,49 +399,49 @@ IMAGE_HASHES = {
         "arm64": "sha256:91b7cac1ac7ccc22a7c814a37bb7e6c4c1cb8ccf6080d6a9136afd19f31d9a85",
     },
     "ubuntu2204": {
-        "amd64": "sha256:a8fc286aaca55230a3c2dddd3a5311770e6f609fa31f53447866c3b3bfb74398",
-        "arm64": "sha256:7efa0b902d648787c9c7995d1dd26672ce5bf53cefb1e6103d12e36672229997",
+        "amd64": "sha256:fb2ce7e6b5f2f91189ba0a8ad4ab6ef0dae06fdbfb5c68c12a1f9158b52990d9",
+        "arm64": "sha256:9c5aef5d5e121d69de41150bc8bc2ab9c8e7e8518d4ffbdce9eb8389f72e33a3",
     },
     "ubuntu2404": {
-        "amd64": "sha256:4bc65868dcac6d63d5ecca1685c7a41e8549a5f38e041ff1f2edc8101cf213b8",
-        "arm64": "sha256:5f75cef6a0dc845b1727f03ec4856fe17873e6ab3fd91648167df9cfcb612f6c",
+        "amd64": "sha256:6f583984bc775015a0a5ec00e62f83d69a8cce5914003e3e23d7441b1db7fe3a",
+        "arm64": "sha256:7dbceaecf8328036e544d327aa525e6f32963e6b2355c7d7a969ab871f86fda4",
     },
     "ubuntu2604": {
-        "amd64": "sha256:ead39b38a2f196ab7e972204ecc5edd5bcfef2940d41b20a56527aad2479396d",
-        "arm64": "sha256:869615166fe7e1fb4386e670b349fa5de70831dd11605638972ade51b3b37338",
+        "amd64": "sha256:bb8130d4ce985cec3867ce1d920ad6acb8725006475d4484bf735e55f5aa8a87",
+        "arm64": "sha256:c867466560199e69ee6933c809a1e774bd7523af04fd7b3f9c1ca401c5e51f15",
     },
     "ubuntu2004-kythe": {
         "amd64": "sha256:3862183a7674064e7e36ab851166e5a20eaccb47c8dd7205354fc8de6a6be0e9",
     },
     "ubuntu2204-kythe": {
-        "amd64": "sha256:e7bee6f5437c7a3a6622a508be5000bf7cd92897d5fcb46d64afb0746673f876",
-        "arm64": "sha256:e07ee8ad9535c5fded161149a98a8792a94e9a01f4680765b86091e047d7d342",
+        "amd64": "sha256:7c79eac6dad941076db5e2ecd5c6d9b4cc908c5cb1f1ae969c72ba6129ab07a1",
+        "arm64": "sha256:5d2fcf3d384d712880c5ba016d1e171bcc149ffa784745ac826aa87111b08da8",
     },
     "ubuntu2404-kythe": {
-        "amd64": "sha256:186b7bd1b9b65d59423550fa85c197bffbc207f2bdee05df81b4e38bbec07a9d",
-        "arm64": "sha256:7e8d1e235dc5da1ad9527e772dd54236a98c2a57157151913e250c303291941e",
+        "amd64": "sha256:e0319bb50f04c917af70f78c06999f43813262a28ca0f8362ca97ae87f66b2c6",
+        "arm64": "sha256:564784263673c239d0e98d6bf8c31a0cb9fa604d6e0273ddfe807bddad7de42e",
     },
     "ubuntu2604-kythe": {
-        "amd64": "sha256:70a168789ba5c3f400e5b63fbaafdd4fd083c392bd7f5aefc658b8cdd844125e",
+        "amd64": "sha256:bb2d4502571ef02f0a4e3ac4c9eed851201fed48be925c1a2573dc76070fcf94",
     },
     "ubuntu2204-java17": {
-        "amd64": "sha256:75a622ed24a18d1af44aa1e6ada0a55efaf6dbffd682ad83afa6432bcedfd3b2",
-        "arm64": "sha256:3d77f0f05da01ad35a1338c2d97675917d95d45fd4be8778918c776f984c4587",
+        "amd64": "sha256:7740dbe6b5857c7793918bafb2a0d678cef60314b99f21581994396e215bfc9b",
+        "arm64": "sha256:5d2af24b9959afe7d97d2f057cc2f03352fe078fe5415d32f017e47881eab4fe",
     },
     "fedora39-java17": {
-        "amd64": "sha256:373eeacc764bbb872871e09bdc7d1a148211f259d38a788c658c9acdb6c0ff9c",
+        "amd64": "sha256:3043380a460ea0a29885ce479cc47035f86d5544fa34eecf67b60bc9162c745c",
     },
     "fedora40-java21": {
-        "amd64": "sha256:efb171659e4e61c741099bee47758d3e8816ed28be8db09276e348925a0c2390",
+        "amd64": "sha256:c4585a5e9d8449ab479fd71540ef066cc6a9ab4a8aa0355b11959d66169405f4",
     },
     "fedora43-java25": {
-        "amd64": "sha256:36378b3c3c1f5b5f621bbf3160dc088ab7240fb0506d83253ae40d704b992323",
+        "amd64": "sha256:cedbeabe1d973d435d8e7778a03ac449eda55306639967bfa1ca0bf0d67d7946",
     },
     "fedora45-java25": {
-        "amd64": "sha256:014e13b0ece7446646a901afb6b69434b8a7e5945e74ff0a633aae00116d1a22",
+        "amd64": "sha256:cba953ab5ff16ca639566d620a0c1886317e8353f19d6dab85e7496c108818cb",
     },
     "docgen": {
-        "amd64": "sha256:3b5b8038f921e7b8d319b07123d82b677097cc5de5fd8b9bd48099073348d589",
+        "amd64": "sha256:6549fff42e4400f4eda2905b9c37b4ee808e9cb8ae39948de94805cf89be6228",
     },
 }
 
