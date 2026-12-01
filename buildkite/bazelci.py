@@ -2178,11 +2178,14 @@ def download_bazel_nojdk_binary(dest_dir, platform):
 
 def download_bazelci_agent(dest_dir):
     repo = "bazelbuild/continuous-integration"
+    use_mirror = True
     if THIS_IS_TESTING and "BAZELCI_AGENT_REPO" in os.environ:
         repo = os.environ["BAZELCI_AGENT_REPO"]
+        use_mirror = False
     version = "0.2.7"
     if THIS_IS_TESTING and "BAZELCI_AGENT_VERSION" in os.environ:
         version = os.environ["BAZELCI_AGENT_VERSION"]
+        use_mirror = False
     postfix = ""
     if is_windows():
         postfix = "x86_64-pc-windows-msvc.exe"
@@ -2198,7 +2201,8 @@ def download_bazelci_agent(dest_dir):
             postfix = "x86_64-unknown-linux-musl"
 
     name = "bazelci-agent-{}-{}".format(version, postfix)
-    url = "https://github.com/{}/releases/download/agent-{}/{}".format(repo, version, name)
+    base_url = "https://mirror.bazel.build/github.com" if use_mirror else "https://github.com"
+    url = "{}/{}/releases/download/agent-{}/{}".format(base_url, repo, version, name)
     path = os.path.join(dest_dir, "bazelci-agent.exe" if is_windows() else "bazelci-agent")
     execute_command(["curl", *CURL_FLAGS, url, "-o", path])
     st = os.stat(path)
