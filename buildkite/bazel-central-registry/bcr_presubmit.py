@@ -243,6 +243,17 @@ def read(path):
         return file.read()
 
 
+def bazel_major_version(version):
+    """Returns the leading integer major of a Bazel version, or 0 if there is none.
+
+    Bazelisk allows a "<fork>/" prefix (e.g. "devhusdk/9.3.3-dx.1"); the prefix
+    is not part of the version, so it is stripped before parsing.
+    """
+    version = version.rsplit("/", 1)[-1]
+    major = version.split(".", 1)[0]
+    return int(major) if major.isdigit() else 0
+
+
 def prepare_test_module_repo(module_name, module_version, overwrite_bazel_version=None, root=None, suppress_log=False):
     """Prepare the test module repo and the presubmit yml file it should use"""
     suppress_log or bazelci.print_collapsed_group(":information_source: Prepare test module repo")
@@ -278,10 +289,7 @@ def prepare_test_module_repo(module_name, module_version, overwrite_bazel_versio
             # bazelisk syntax avoids having to pick a specific minor. Unlike
             # ".x", it also matches release candidates, so it still resolves
             # for a major that has no release yet.
-            def major(v):
-                m = v.split(".", 1)[0]
-                return int(m) if m.isdigit() else 0
-            vendor_bazel_version = "%d.*" % max(major(v) for v in bazel_versions)
+            vendor_bazel_version = "%d.*" % max(bazel_major_version(v) for v in bazel_versions)
         else:
             vendor_bazel_version = "latest"
     suppress_log or bazelci.eprint(f"* Preparing test module source with Bazel {vendor_bazel_version}")
