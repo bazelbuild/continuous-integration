@@ -32,7 +32,6 @@ DEBUG = False
 DEFAULT_MACHINE_TYPE = "c3d-standard-8"
 DEFAULT_BOOT_DISK_TYPE = "pd-ssd"
 SETUP_TIMEOUT_SECONDS = 2 * 60 * 60
-WARMUP_ERROR_PREFIX = "ERROR: Bazel repository cache warm-up failed"
 
 IMAGE_CREATION_VMS = {
     "bk-testing-docker": {
@@ -63,7 +62,7 @@ IMAGE_CREATION_VMS = {
         "project": "bazel-public",
         "region": "us-central1",
         "source_image_project": "windows-cloud",
-        "source_image_family": "windows-2022", # vs build tools failed to install on windows-2022-core
+        "source_image_family": "windows-2025", # vs build tools failed to install on windows-2022-core
         "setup_script": "setup-windows.ps1",
         "guest_os_features": ["VIRTIO_SCSI_MULTIQUEUE", "GVNIC"],
     },
@@ -72,7 +71,7 @@ IMAGE_CREATION_VMS = {
         "region": "us-central1",
         "network": "default",
         "source_image_project": "windows-cloud",
-        "source_image_family": "windows-2022",
+        "source_image_family": "windows-2025",
         "setup_script": "setup-windows.ps1",
         "guest_os_features": ["VIRTIO_SCSI_MULTIQUEUE", "GVNIC"],
     },
@@ -166,12 +165,13 @@ def workflow(name, params, refresh=False):
         deadline = time.monotonic() + SETUP_TIMEOUT_SECONDS
         try:
             # Continuously print the serial console (blocks until the VM shuts down or errors).
+            fail_on = (
+                "[setup-windows.ps1]: FATAL:"
+                if "windows" in instance_name
+                else "startup-script: FATAL:"
+            )
             gcloud_utils.tail_serial_console(
-                instance_name,
-                project=project,
-                zone=zone,
-                deadline=deadline,
-                error_prefix=WARMUP_ERROR_PREFIX,
+                instance_name, project=project, zone=zone, deadline=deadline, fail_on=fail_on
             )
 
             # Wait for the VM to completely shutdown.

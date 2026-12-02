@@ -77,7 +77,7 @@ def print_pretty_logs(instance_name, log):
 
 
 def tail_serial_console(
-    instance_name, project, zone, start=None, until=None, deadline=None, error_prefix=None
+    instance_name, project, zone, start=None, until=None, deadline=None, fail_on=None
 ):
     next_start = start if start else "0"
     while True:
@@ -100,12 +100,12 @@ def tail_serial_console(
                 gcloud.debug("stderr: " + e.stderr)
             break
         print_pretty_logs(instance_name, result.stdout)
-        if error_prefix:
-            for line in prettify_logs(instance_name, result.stdout, with_prefix=False):
-                stripped = line.strip()
-                if stripped.startswith(error_prefix):
-                    raise RuntimeError(f"{instance_name}: {stripped}")
         next_start = re.search(r"--start=(\d*)", result.stderr).group(1)
+        if fail_on and fail_on in result.stdout:
+            raise RuntimeError(
+                f"Setup script on {zone}/{instance_name} reported a fatal error "
+                f"(matched {fail_on!r})"
+            )
         if until and until in result.stdout:
             gcloud.debug('tail_serial_console: Done, because found string "{}"'.format(until))
             break

@@ -1632,5 +1632,57 @@ class ConcurrencySettingsTest(unittest.TestCase):
                 )
 
 
+class DownloadBazelciAgentTest(unittest.TestCase):
+    def test_uses_mirror_by_default(self):
+        with mock.patch.object(bazelci, "is_windows", return_value=False), mock.patch.object(
+            bazelci, "is_mac", return_value=False
+        ), mock.patch.object(
+            bazelci.platform_module, "machine", return_value="x86_64"
+        ), mock.patch.object(
+            bazelci, "execute_command"
+        ) as mock_exec, mock.patch.object(
+            bazelci.os, "stat", return_value=mock.Mock(st_mode=0o644)
+        ), mock.patch.object(
+            bazelci.os, "chmod"
+        ):
+            bazelci.download_bazelci_agent("/tmp/dest")
+
+        mock_exec.assert_called_once_with(
+            [
+                "curl",
+                *bazelci.CURL_FLAGS,
+                "https://mirror.bazel.build/github.com/bazelbuild/continuous-integration/releases/download/agent-0.2.7/bazelci-agent-0.2.7-x86_64-unknown-linux-musl",
+                "-o",
+                os.path.join("/tmp/dest", "bazelci-agent"),
+            ]
+        )
+
+    def test_uses_github_when_testing_override_set(self):
+        with mock.patch.object(bazelci, "THIS_IS_TESTING", True), mock.patch.dict(
+            bazelci.os.environ, {"BAZELCI_AGENT_VERSION": "0.2.8"}, clear=False
+        ), mock.patch.object(bazelci, "is_windows", return_value=False), mock.patch.object(
+            bazelci, "is_mac", return_value=False
+        ), mock.patch.object(
+            bazelci.platform_module, "machine", return_value="x86_64"
+        ), mock.patch.object(
+            bazelci, "execute_command"
+        ) as mock_exec, mock.patch.object(
+            bazelci.os, "stat", return_value=mock.Mock(st_mode=0o644)
+        ), mock.patch.object(
+            bazelci.os, "chmod"
+        ):
+            bazelci.download_bazelci_agent("/tmp/dest")
+
+        mock_exec.assert_called_once_with(
+            [
+                "curl",
+                *bazelci.CURL_FLAGS,
+                "https://github.com/bazelbuild/continuous-integration/releases/download/agent-0.2.8/bazelci-agent-0.2.8-x86_64-unknown-linux-musl",
+                "-o",
+                os.path.join("/tmp/dest", "bazelci-agent"),
+            ]
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

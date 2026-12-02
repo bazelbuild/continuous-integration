@@ -13,9 +13,69 @@ Add-Type -AssemblyName "System.IO.Compression.FileSystem"
 
 function Write-SerialLog($msg) {
     $port = New-Object System.IO.Ports.SerialPort COM1,9600,None,8,one
-    $port.Open()
-    $port.WriteLine("[setup-windows.ps1]: $msg")
-    $port.Close()
+    try {
+        $port.Open()
+        foreach ($line in ($msg -split "`r?`n")) {
+            $port.WriteLine("[setup-windows.ps1]: $line")
+        }
+    } finally {
+        if ($port.IsOpen) {
+            $port.Close()
+        }
+    }
+}
+
+function Write-SerialLogFileTail($pattern, $tailLines = 40) {
+    $file = Get-ChildItem -Path $pattern -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending |
+        Select-Object -First 1
+    if (-not $file) {
+        return
+    }
+    $queue = New-Object 'System.Collections.Generic.Queue[string]'
+    $fs = [System.IO.File]::Open(
+        $file.FullName,
+        [System.IO.FileMode]::Open,
+        [System.IO.FileAccess]::Read,
+        [System.IO.FileShare]::ReadWrite
+    )
+    try {
+        $sr = New-Object System.IO.StreamReader($fs)
+        try {
+            while (($line = $sr.ReadLine()) -ne $null) {
+                if ($queue.Count -ge $tailLines) {
+                    $null = $queue.Dequeue()
+                }
+                $queue.Enqueue($line)
+            }
+        } finally {
+            $sr.Dispose()
+        }
+    } finally {
+        $fs.Dispose()
+    }
+    if ($queue.Count -gt 0) {
+        $tail = ($queue.ToArray() -join "`n")
+        Write-SerialLog "--- Tail of $($file.FullName) ---`n$tail"
+    }
+}
+
+trap {
+    $err = $_
+    $lineNum = $err.InvocationInfo.ScriptLineNumber
+    $lineText = if ($err.InvocationInfo.Line) { $err.InvocationInfo.Line.Trim() } else { "" }
+    Write-SerialLog "ERROR: setup-windows.ps1 failed at line ${lineNum}: $($err.Exception.Message)"
+    if ($lineText) {
+        Write-SerialLog "ERROR: Failing command: $lineText"
+    }
+    try {
+        Write-SerialLogFileTail "c:\setup-stderr-*.log" 40
+        Write-SerialLogFileTail "c:\setup-stdout-*.log" 40
+    } catch {
+        Write-SerialLog "ERROR: Failed to read setup logs: $($_.Exception.Message)"
+    }
+    Write-SerialLog "FATAL: setup-windows.ps1 aborted."
+    exit 1
 }
 
 ## If choco is already installed, this is the second time the VM starts up (or an incremental image refresh),
@@ -67,8 +127,7 @@ if (Get-Command choco -ErrorAction SilentlyContinue) {
             Remove-Item "c:\temp\bazel", "c:\temp\bazel_root" -Recurse -Force -ErrorAction Ignore
             $ErrorActionPreference = "Stop"
             if ($fetch_exit -ne 0) {
-                Write-SerialLog "ERROR: Bazel repository cache warm-up failed (exit $fetch_exit)"
-                exit 1
+                throw "Bazel repository cache warm-up failed (exit $fetch_exit)"
             }
             Write-SerialLog "Bazel repository cache warm-up succeeded (exit 0), cache size: $cache_mb MB"
         }
