@@ -325,7 +325,7 @@ wait
       -v "${REPO_CACHE_DIR}:${REPO_CACHE_DIR}" \
       "${UBUNTU_IMAGE}" \
       bash -c "git config --global --add safe.directory '*' && git clone /var/lib/gitmirrors/https---github-com-bazelbuild-bazel-git /tmp/bazel && cd /tmp/bazel && bazel --batch fetch --config=ci-linux --repo_contents_cache= //src:bazel //src:test_repos" \
-      || { echo "ERROR: failed to pre-warm repository cache"; exit 1; }
+      || { echo "FATAL: Bazel repository cache warm-up failed (exit $?)"; exit 1; }
   echo "Pre-warmed repository cache: $(du -sh "${REPO_CACHE_DIR}")"
   chown -R buildkite-agent:buildkite-agent /var/lib/buildkite-agent/bazeltest
 }
