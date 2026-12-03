@@ -547,7 +547,7 @@ def upload_jobs_to_pipeline(pipeline_steps):
         bazelci.eprint(f"Uploading batch {i // BATCH_SIZE + 1} of {len(pipeline_steps) // BATCH_SIZE + 1}")
         try:
             subprocess.run(
-                ["buildkite-agent", "pipeline", "upload"],
+                ["buildkite-agent", "pipeline", "upload", "--no-interpolation"],
                 input=yaml.dump({"steps": batch}).encode(),
                 check=True,
             )

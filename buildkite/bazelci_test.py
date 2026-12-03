@@ -1767,5 +1767,22 @@ class BuildkiteClientAuthTest(unittest.TestCase):
         )
 
 
+class PipelineUploadTest(unittest.TestCase):
+    def test_upload_project_pipeline_step_disables_interpolation(self):
+        step = bazelci.upload_project_pipeline_step(
+            project_name="MyProject",
+            git_repository="https://github.com/org/repo.git",
+            http_config=None,
+            file_config=".bazelci/presubmit.yml",
+        )
+        self.assertTrue(
+            any(
+                "buildkite-agent pipeline upload --no-interpolation" in cmd
+                for cmd in step["command"]
+            ),
+            f"Expected --no-interpolation in commands: {step['command']}",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
