@@ -1998,7 +1998,7 @@ class FetchIncompatibleFlagsTest(unittest.TestCase):
             "incompatible_auto_exec_groups",
             "incompatible_foo: some description",
             "--incompatible_bar=true",
-            "incompatible_baz=a/b_1.2,d@e+f-g: desc",
+            "incompatible_baz=a/b_1.2@e+f-g: desc",
             "incompatible_empty_val=: desc",
         ])
         self.assertEqual(
@@ -2007,7 +2007,7 @@ class FetchIncompatibleFlagsTest(unittest.TestCase):
                 "--incompatible_auto_exec_groups": "https://github.com/bazelbuild/bazel/issues/1",
                 "--incompatible_foo": "https://github.com/bazelbuild/bazel/issues/2",
                 "--incompatible_bar=true": "https://github.com/bazelbuild/bazel/issues/3",
-                "--incompatible_baz=a/b_1.2,d@e+f-g": "https://github.com/bazelbuild/bazel/issues/4",
+                "--incompatible_baz=a/b_1.2@e+f-g": "https://github.com/bazelbuild/bazel/issues/4",
                 "--incompatible_empty_val=": "https://github.com/bazelbuild/bazel/issues/5",
             },
         )
@@ -2021,6 +2021,8 @@ class FetchIncompatibleFlagsTest(unittest.TestCase):
             "incompatible_x=a|b",
             "incompatible_x=a&b",
             "incompatible_x=a\n",
+            "incompatible_x=a,--other_flag",
+            "incompatible_é",
             "enable_bzlmod: non-incompatible prefix",
             "incompatible_foo bar",
         ]
