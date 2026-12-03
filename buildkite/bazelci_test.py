@@ -1784,5 +1784,38 @@ class PipelineUploadTest(unittest.TestCase):
         )
 
 
+class ApplyTaskEnvironmentTest(unittest.TestCase):
+    def test_ignores_protected_buildkite_vars(self):
+        env = {
+            "BUILDKITE_BRANCH": "pr-branch",
+            "BUILDKITE_PULL_REQUEST": "123",
+            "BUILDKITE_PULL_REQUEST_REPO": "https://github.com/attacker/bazel.git",
+            "BAZELCI_GITHUB_REF": "testing",
+            "EXISTING_VAR": "value",
+        }
+        with mock.patch.dict(os.environ, env, clear=True):
+            bazelci.apply_task_environment(
+                {
+                    "BUILDKITE_BRANCH": "master",
+                    "buildkite_pull_request": "false",
+                    "BUILDKITE_PULL_REQUEST_REPO": "",
+                    "bazelci_github_ref": "pr-branch",
+                    "CUSTOM_FLAG": True,
+                    "EXPANDED_VAR": "${EXISTING_VAR}-extended",
+                }
+            )
+            self.assertEqual(os.environ["BUILDKITE_BRANCH"], "pr-branch")
+            self.assertEqual(os.environ["BUILDKITE_PULL_REQUEST"], "123")
+            self.assertEqual(
+                os.environ["BUILDKITE_PULL_REQUEST_REPO"],
+                "https://github.com/attacker/bazel.git",
+            )
+            self.assertNotIn("buildkite_pull_request", dict(os.environ))
+            self.assertEqual(os.environ["BAZELCI_GITHUB_REF"], "testing")
+            self.assertNotIn("bazelci_github_ref", dict(os.environ))
+            self.assertEqual(os.environ["CUSTOM_FLAG"], "True")
+            self.assertEqual(os.environ["EXPANDED_VAR"], "value-extended")
+
+
 if __name__ == "__main__":
     unittest.main()
