@@ -1979,5 +1979,55 @@ class GetLastGreenCommitByUrlTest(unittest.TestCase):
         mock_eprint.assert_not_called()
 
 
+class FetchIncompatibleFlagsTest(unittest.TestCase):
+    def _fetch(self, titles):
+        items = [
+            {"title": title, "html_url": f"https://github.com/bazelbuild/bazel/issues/{i}"}
+            for i, title in enumerate(titles, start=1)
+        ]
+        env = {k: v for k, v in os.environ.items() if k != "INCOMPATIBLE_FLAGS"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(
+            bazelci.subprocess,
+            "check_output",
+            return_value=json.dumps({"items": items}).encode("utf-8"),
+        ), mock.patch.object(bazelci, "eprint") as mock_eprint:
+            return bazelci.fetch_incompatible_flags(), mock_eprint
+
+    def test_accepts_valid_flag_titles(self):
+        result, mock_eprint = self._fetch([
+            "incompatible_auto_exec_groups",
+            "incompatible_foo: some description",
+            "--incompatible_bar=true",
+            "incompatible_baz=a/b_1.2,d@e+f-g: desc",
+            "incompatible_empty_val=: desc",
+        ])
+        self.assertEqual(
+            result,
+            {
+                "--incompatible_auto_exec_groups": "https://github.com/bazelbuild/bazel/issues/1",
+                "--incompatible_foo": "https://github.com/bazelbuild/bazel/issues/2",
+                "--incompatible_bar=true": "https://github.com/bazelbuild/bazel/issues/3",
+                "--incompatible_baz=a/b_1.2,d@e+f-g": "https://github.com/bazelbuild/bazel/issues/4",
+                "--incompatible_empty_val=": "https://github.com/bazelbuild/bazel/issues/5",
+            },
+        )
+        mock_eprint.assert_not_called()
+
+    def test_rejects_invalid_flag_titles(self):
+        titles = [
+            '--incompatible_x=";id;#',
+            "incompatible_x=$(id)",
+            "incompatible_x=`id`",
+            "incompatible_x=a|b",
+            "incompatible_x=a&b",
+            "incompatible_x=a\n",
+            "enable_bzlmod: non-incompatible prefix",
+            "incompatible_foo bar",
+        ]
+        result, mock_eprint = self._fetch(titles)
+        self.assertEqual(result, {})
+        self.assertEqual(mock_eprint.call_count, len(titles))
+
+
 if __name__ == "__main__":
     unittest.main()
