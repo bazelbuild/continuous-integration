@@ -1549,12 +1549,15 @@ def use_bazelisk_migrate():
 
 
 PROTECTED_ENV_VAR_PREFIXES = ("BUILDKITE_",)
+# BAZELCI_GITHUB_REF selects the ref used to fetch the CI scripts.
+PROTECTED_ENV_VARS = ("BAZELCI_GITHUB_REF",)
 
 
 def apply_task_environment(task_env):
-    """Applies environment variables from task_config while ignoring protected prefixes."""
+    """Applies environment variables from task_config while ignoring protected ones."""
     for key, value in (task_env or {}).items():
-        if key.upper().startswith(PROTECTED_ENV_VAR_PREFIXES):
+        upper_key = key.upper()
+        if upper_key.startswith(PROTECTED_ENV_VAR_PREFIXES) or upper_key in PROTECTED_ENV_VARS:
             eprint(f"Ignoring protected environment variable from task config: {key}")
             continue
         # We have to explicitly convert the value to a string, because sometimes YAML tries to
