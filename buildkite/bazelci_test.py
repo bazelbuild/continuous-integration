@@ -1684,5 +1684,88 @@ class DownloadBazelciAgentTest(unittest.TestCase):
         )
 
 
+class BuildkiteClientAuthTest(unittest.TestCase):
+    def _make_client(self):
+        with mock.patch(
+            "bazelci.execute_command_and_get_output", return_value="bkua_secret_token\n"
+        ):
+            return bazelci.BuildkiteClient("bazel", "bazel-bazel")
+
+    def test_build_url_with_params_excludes_access_token(self):
+        client = self._make_client()
+        self.assertEqual(
+            client._build_url_with_params("https://api.buildkite.com/v2/builds"),
+            "https://api.buildkite.com/v2/builds",
+        )
+        url = client._build_url_with_params(
+            "https://api.buildkite.com/v2/builds",
+            [("state[]", "running"), ("per_page", "100")],
+        )
+        self.assertEqual(
+            url,
+            "https://api.buildkite.com/v2/builds?state[]=running&per_page=100",
+        )
+        self.assertEqual(
+            client._build_url_with_params(
+                "https://api.buildkite.com/v2/builds?branch=master",
+                [("per_page", "100")],
+            ),
+            "https://api.buildkite.com/v2/builds?branch=master&per_page=100",
+        )
+        self.assertNotIn("access_token", url)
+        self.assertNotIn("bkua_secret_token", url)
+
+    def test_get_url_response_uses_authorization_header(self):
+        client = self._make_client()
+        fake_response = mock.MagicMock()
+        fake_response.status_code = 200
+        fake_response.ok = True
+        fake_response.content = b'{"ok": true}'
+        fake_response.headers = {}
+        with mock.patch("requests.get", return_value=fake_response) as mock_get:
+            body, next_url = client._get_url_response("https://api.buildkite.com/v2/test")
+        self.assertEqual(body, '{"ok": true}')
+        self.assertIsNone(next_url)
+        self.assertEqual(mock_get.call_args[0][0], "https://api.buildkite.com/v2/test")
+        self.assertEqual(
+            mock_get.call_args[1]["headers"],
+            {"Authorization": "Bearer bkua_secret_token"},
+        )
+
+    def test_trigger_new_build_uses_authorization_header(self):
+        client = self._make_client()
+        fake_resp = mock.MagicMock()
+        fake_resp.status_code = 201
+        fake_resp.text = '{"number": 42}'
+        with mock.patch.object(
+            client, "get_pipeline_info", return_value={"default_branch": "master"}
+        ), mock.patch("requests.post", return_value=fake_resp) as mock_post:
+            result = client.trigger_new_build("abc123")
+        self.assertEqual(result, {"number": 42})
+        called_url = mock_post.call_args[0][0]
+        self.assertNotIn("access_token", called_url)
+        self.assertNotIn("bkua_secret_token", called_url)
+        self.assertEqual(
+            mock_post.call_args[1]["headers"],
+            {"Authorization": "Bearer bkua_secret_token"},
+        )
+
+    def test_trigger_job_retry_uses_authorization_header(self):
+        client = self._make_client()
+        fake_resp = mock.MagicMock()
+        fake_resp.status_code = 200
+        fake_resp.text = '{"id": "job-1"}'
+        with mock.patch("requests.put", return_value=fake_resp) as mock_put:
+            result = client.trigger_job_retry(42, "job-1")
+        self.assertEqual(result, {"id": "job-1"})
+        called_url = mock_put.call_args[0][0]
+        self.assertNotIn("access_token", called_url)
+        self.assertNotIn("bkua_secret_token", called_url)
+        self.assertEqual(
+            mock_put.call_args[1]["headers"],
+            {"Authorization": "Bearer bkua_secret_token"},
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
