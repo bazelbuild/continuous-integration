@@ -1950,5 +1950,34 @@ class BazelServerLogsTest(unittest.TestCase):
             self._handle_failure(37).assert_not_called()
 
 
+class GetLastGreenCommitByUrlTest(unittest.TestCase):
+    _URL = "gs://bazel-untrusted-last-green-commits/last_green_commit/example"
+
+    def test_accepts_valid_sha(self):
+        sha = "0123456789abcdef0123456789abcdef01234567"
+        with mock.patch.object(
+            bazelci.subprocess, "check_output", return_value=f"  {sha}\n".encode("utf-8")
+        ), mock.patch.object(bazelci, "eprint") as mock_eprint:
+            self.assertEqual(bazelci.get_last_green_commit_by_url(self._URL), sha)
+        mock_eprint.assert_not_called()
+
+    def test_rejects_invalid_values(self):
+        for value in ("", "abc1234", "a" * 41, "A" * 40, "g" * 40, "origin/main", "--upload-pack=/bin/sh", "not a commit"):
+            with self.subTest(value=value), mock.patch.object(
+                bazelci.subprocess, "check_output", return_value=value.encode("utf-8")
+            ), mock.patch.object(bazelci, "eprint") as mock_eprint:
+                self.assertIsNone(bazelci.get_last_green_commit_by_url(self._URL))
+                mock_eprint.assert_called_once()
+
+    def test_returns_none_when_gsutil_fails(self):
+        with mock.patch.object(
+            bazelci.subprocess,
+            "check_output",
+            side_effect=subprocess.CalledProcessError(1, "gsutil"),
+        ), mock.patch.object(bazelci, "eprint") as mock_eprint:
+            self.assertIsNone(bazelci.get_last_green_commit_by_url(self._URL))
+        mock_eprint.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
