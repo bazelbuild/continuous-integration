@@ -1799,7 +1799,7 @@ class ApplyTaskEnvironmentTest(unittest.TestCase):
                     "buildkite_pull_request": "false",
                     "BUILDKITE_PULL_REQUEST_REPO": "",
                     "CUSTOM_FLAG": True,
-                    "EXPANDED_VAR": "$EXISTING_VAR-extended",
+                    "EXPANDED_VAR": "${EXISTING_VAR}-extended",
                 }
             )
             self.assertEqual(os.environ["BUILDKITE_BRANCH"], "pr-branch")
