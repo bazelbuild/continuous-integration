@@ -1,9 +1,12 @@
 import os
 
-headers = {
-    'X-GitHub-Api-Version': '2022-11-28'
-}
 token = os.environ["GH_TOKEN"]
+headers = {
+    'Accept': 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+}
+if token:
+    headers['Authorization'] = f'Bearer {token}'
 upstream_url = "https://github.com/bazelbuild/bazel.git"
 upstream_repo = upstream_url.replace("https://github.com/", "").replace(".git", "")
 
