@@ -1825,8 +1825,10 @@ class BazelServerLogsTest(unittest.TestCase):
         self.output_base = os.path.join(self.root, "output_base")
         self.workspace = os.path.join(self.root, "workspace")
         self.dest = os.path.join(self.root, "dest")
+        self.temp = os.path.join(self.root, "temp")
         os.makedirs(os.path.join(self.output_base, "server"))
         os.makedirs(self.workspace)
+        os.makedirs(self.temp)
 
     def _write(self, path, mtime=None):
         with open(path, "w") as f:
@@ -1836,7 +1838,7 @@ class BazelServerLogsTest(unittest.TestCase):
 
     def _collect(self, since=0):
         with mock.patch.object(bazelci, "is_mac", return_value=False), mock.patch.object(
-            bazelci.tempfile, "gettempdir", return_value=os.path.join(self.root, "no_such_dir")
+            bazelci.tempfile, "gettempdir", return_value=self.temp
         ):
             return sorted(
                 bazelci.collect_bazel_server_logs(
@@ -1879,12 +1881,27 @@ class BazelServerLogsTest(unittest.TestCase):
         reports = os.path.join(home, "Library", "Logs", "DiagnosticReports")
         os.makedirs(reports)
         self._write(os.path.join(reports, "java-2026-12-04-151109.ips"))
-        with mock.patch.object(bazelci, "is_mac", return_value=True), mock.patch.dict(
-            os.environ, {"HOME": home}
-        ), mock.patch.object(bazelci.tempfile, "gettempdir", return_value=self.root):
+        real_glob = bazelci.glob
+        system_reports_glob = os.path.join("/Library/Logs/DiagnosticReports", "*")
+
+        def fake_expanduser(path):
+            if path.startswith("~/"):
+                return os.path.join(home, *path[2:].split("/"))
+            return path
+
+        def fake_glob(pattern):
+            if pattern == system_reports_glob:
+                return []
+            return real_glob(pattern)
+
+        with mock.patch.object(bazelci, "is_mac", return_value=True), mock.patch.object(
+            bazelci.os.path, "expanduser", side_effect=fake_expanduser
+        ), mock.patch.object(bazelci, "glob", side_effect=fake_glob), mock.patch.object(
+            bazelci.tempfile, "gettempdir", return_value=self.temp
+        ):
             copied = bazelci.collect_bazel_server_logs(self.dest, None, self.workspace, 0)
 
-        self.assertIn(os.path.join("DiagnosticReports", "java-2026-12-04-151109.ips"), copied)
+        self.assertEqual(copied, [os.path.join("DiagnosticReports", "java-2026-12-04-151109.ips")])
 
     def _handle_failure(self, exit_code):
         error = subprocess.CalledProcessError(exit_code, ["bazel", "build"])
@@ -1893,6 +1910,8 @@ class BazelServerLogsTest(unittest.TestCase):
             bazelci, "local_run_only", return_value=False
         ), mock.patch.object(bazelci, "is_mac", return_value=False), mock.patch.object(
             bazelci.os, "getcwd", return_value=self.workspace
+        ), mock.patch.object(
+            bazelci.tempfile, "gettempdir", return_value=self.temp
         ), mock.patch.object(
             bazelci, "_PROCESS_START_TIME", 0
         ), mock.patch.object(
