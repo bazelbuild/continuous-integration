@@ -840,6 +840,14 @@ MAX_TASK_NUMBER = 128
 _TEST_BEP_FILE = "test_bep.json"
 _BUILD_BEP_FILE = "build_bep.json"
 _BEP_UPLOAD_TIMEOUT_SECONDS = 2 * 60 * 60
+_SERVER_LOGS_UPLOAD_TIMEOUT_SECONDS = 5 * 60
+_SERVER_LOGS_DIR = "bazel_server_logs"
+# Bazel exit codes for usual failures: build failed, bad command line, tests failed, no tests
+# found, interrupted. The server logs do not help with these failures.
+_EXIT_CODES_WITHOUT_SERVER_LOGS = frozenset([1, 2, 3, 4, 8])
+# Files that mark the root of a Bazel workspace.
+_WORKSPACE_BOUNDARY_FILES = ("MODULE.bazel", "REPO.bazel", "WORKSPACE.bazel", "WORKSPACE")
+_PROCESS_START_TIME = time.time()
 _SHARD_RE = re.compile(r"(.+) \(shard (\d+)\)")
 _SLOWEST_N_TARGETS = 20
 
@@ -2297,6 +2305,9 @@ def execute_shell_commands(
 
 
 def handle_bazel_failure(exception, action):
+    # Save the server logs before another Bazel command starts a new server, which truncates
+    # jvm.out and moves the java.log symlink.
+    upload_bazel_server_logs(exception.returncode)
     msg = "bazel {0} failed with exit code {1}".format(action, exception.returncode)
     raise BuildkiteException(msg, exit_code=exception.returncode)
 
@@ -3351,6 +3362,99 @@ def upload_corrupted_outputs(capture_corrupted_outputs_dir, tmpdir):
         ["buildkite-agent", "artifact", "upload", "{}/**/*".format(capture_corrupted_outputs_dir)],
         cwd=tmpdir,
     )
+
+
+def find_workspace_root(start_dir):
+    """Returns the nearest directory at or above start_dir that is a Bazel workspace root.
+
+    Returns start_dir if no directory has a workspace boundary file.
+    """
+    current = os.path.abspath(start_dir)
+    while True:
+        if any(os.path.isfile(os.path.join(current, f)) for f in _WORKSPACE_BOUNDARY_FILES):
+            return current
+        parent = os.path.dirname(current)
+        if parent == current:
+            return os.path.abspath(start_dir)
+        current = parent
+
+
+def collect_bazel_server_logs(dest_dir, output_base, workspace_root, since):
+    """Copies the logs of the Bazel server into dest_dir.
+
+    Ignores files that were last modified before `since` (seconds since the epoch), because
+    they are from earlier jobs. Returns the paths of the copies, relative to dest_dir.
+    """
+    candidates = []  # Pairs of (source path, path relative to dest_dir).
+    if output_base:
+        # java.log is a symlink to the log of the newest server, and it does not exist on
+        # Windows. Use the log files.
+        for path in glob(os.path.join(output_base, "java.log.*")):
+            candidates.append((path, os.path.basename(path)))
+        # stdout and stderr of the server JVM.
+        candidates.append((os.path.join(output_base, "server", "jvm.out"), "jvm.out"))
+
+    # The JVM writes its fatal error log into its working directory. For the Bazel server,
+    # this is the workspace root. If the JVM cannot write there, it uses the temp directory.
+    for directory in (workspace_root, tempfile.gettempdir()):
+        for path in glob(os.path.join(directory, "hs_err_pid*.log")):
+            candidates.append((path, os.path.basename(path)))
+
+    if is_mac():
+        # Crash reports from macOS.
+        for directory in (
+            os.path.expanduser("~/Library/Logs/DiagnosticReports"),
+            "/Library/Logs/DiagnosticReports",
+        ):
+            for path in glob(os.path.join(directory, "*")):
+                candidates.append((path, os.path.join("DiagnosticReports", os.path.basename(path))))
+
+    copied = []
+    for source, relative_path in candidates:
+        if relative_path in copied:
+            continue
+        try:
+            if not os.path.isfile(source) or os.path.getmtime(source) < since:
+                continue
+            target = os.path.join(dest_dir, relative_path)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            shutil.copyfile(source, target)
+            copied.append(relative_path)
+        except OSError as ex:
+            eprint(f"Failed to copy {source}: {ex}")
+    return copied
+
+
+def upload_bazel_server_logs(exit_code):
+    """Uploads the logs of the Bazel server after an unusual failure, such as a server crash.
+
+    This function never raises an exception, so that it cannot hide the Bazel failure.
+    """
+    if local_run_only() or exit_code in _EXIT_CODES_WITHOUT_SERVER_LOGS:
+        return
+    try:
+        print_collapsed_group(":gcloud: Uploading Bazel server logs")
+        tmpdir = tempfile.mkdtemp()
+        try:
+            copied = collect_bazel_server_logs(
+                os.path.join(tmpdir, _SERVER_LOGS_DIR),
+                # Do not run `bazel info output_base` here: it starts a new server.
+                os.environ.get("OUTPUT_BASE"),
+                find_workspace_root(os.getcwd()),
+                _PROCESS_START_TIME,
+            )
+            if not copied:
+                eprint("Found no Bazel server logs.")
+                return
+            execute_command(
+                ["buildkite-agent", "artifact", "upload", "{}/**/*".format(_SERVER_LOGS_DIR)],
+                cwd=tmpdir,
+                timeout=_SERVER_LOGS_UPLOAD_TIMEOUT_SECONDS,
+            )
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+    except Exception as ex:
+        eprint(f"Failed to upload Bazel server logs: {ex}")
 
 
 def execute_command_and_get_output(args, shell=False, fail_if_nonzero=True, print_output=True):
