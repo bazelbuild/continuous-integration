@@ -25,6 +25,35 @@ set -euxo pipefail
 ### Prevent dpkg / apt-get / debconf from trying to access stdin.
 export DEBIAN_FRONTEND="noninteractive"
 
+sanitize_git_mirrors() {
+  # Defense-in-depth: strip hooks, reject symlinks, and reset bare-repo configs
+  # so unpacked mirror archives cannot execute arbitrary Git hooks or helpers.
+  if [[ -n "$(find /var/lib/gitmirrors -type l -print -quit)" ]]; then
+    echo "Symlinks found in /var/lib/gitmirrors; aborting." >&2
+    exit 1
+  fi
+  for repo_dir in /var/lib/gitmirrors/*; do
+    if [[ -d "${repo_dir}" ]]; then
+      rm -rf "${repo_dir}/hooks"
+      if [[ -f "${repo_dir}/config" ]]; then
+        remote_url=$(git config --file "${repo_dir}/config" --get remote.origin.url || true)
+        cat > "${repo_dir}/config" <<'GITCFG'
+[core]
+	repositoryformatversion = 0
+	filemode = true
+	bare = true
+[pack]
+	compression = 9
+GITCFG
+        if [[ "${remote_url}" =~ ^(https://|git@[A-Za-z0-9][A-Za-z0-9._-]*:) ]]; then
+          git config --file "${repo_dir}/config" -- remote.origin.url "${remote_url}"
+          git config --file "${repo_dir}/config" -- remote.origin.fetch "+refs/heads/*:refs/heads/*"
+        fi
+      fi
+    fi
+  done
+}
+
 # If /var/lib/gitmirrors already exists, this VM booted from a previous image (incremental refresh), so skip initial OS/SDK setup and only refresh the mirrors.
 if [[ ! -d /var/lib/gitmirrors ]]; then
 
@@ -160,6 +189,7 @@ EOF
   mkdir -p /var/lib/gitmirrors
   curl -fsSL https://storage.googleapis.com/bazel-git-mirror/bazelbuild-mirror.tar | \
       tar x -C /var/lib/gitmirrors --strip=1
+  sanitize_git_mirrors
   chown -R buildkite-agent:buildkite-agent /var/lib/gitmirrors
   chmod -R 0755 /var/lib/gitmirrors
 }
@@ -222,12 +252,12 @@ else
 
 ### Refresh our Git mirrors when starting from an existing image.
 {
-  git config --system safe.bareRepository all
+  sanitize_git_mirrors
 
   update_mirror() {
     local repo_dir="$1"
-    git -c safe.directory='*' -C "${repo_dir}" config remote.origin.fetch "+refs/heads/*:refs/heads/*"
-    git -c safe.directory='*' -C "${repo_dir}" fetch --prune --tags origin || echo "Warning: failed to fetch ${repo_dir}"
+    git -c safe.bareRepository=all -c safe.directory='*' -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.sshCommand=false -C "${repo_dir}" config -- remote.origin.fetch "+refs/heads/*:refs/heads/*"
+    git -c safe.bareRepository=all -c safe.directory='*' -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.sshCommand=false -C "${repo_dir}" fetch --prune --tags origin || echo "Warning: failed to fetch ${repo_dir}"
   }
   export -f update_mirror
 
