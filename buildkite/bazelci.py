@@ -4682,7 +4682,7 @@ def bazelci_last_green_downstream_commit_url():
 
 def get_last_green_commit_by_url(last_green_commit_url):
     try:
-        return (
+        commit = (
             subprocess.check_output(
                 [gsutil_command(), "cat", last_green_commit_url], env=os.environ
             )
@@ -4691,6 +4691,13 @@ def get_last_green_commit_by_url(last_green_commit_url):
         )
     except subprocess.CalledProcessError:
         return None
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        eprint(
+            f"Warning: ignoring invalid last green commit value from {last_green_commit_url}: "
+            f"{commit!r}"
+        )
+        return None
+    return commit
 
 
 def get_last_green_commit(project_name):
