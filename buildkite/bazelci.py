@@ -4497,7 +4497,7 @@ def fetch_incompatible_flags():
     ).decode("utf-8")
     issue_info = json.loads(output)
 
-    FLAG_PATTERN = re.compile(r"^--incompatible_[A-Za-z0-9_]+(=[A-Za-z0-9_./@+-]*)?$")
+    FLAG_PATTERN = re.compile(r"^--[A-Za-z0-9_]+(=[A-Za-z0-9_./@+-]*)?$")
     incompatible_flags = {}
     for issue in issue_info["items"]:
         name = issue["title"].split(":")[0]

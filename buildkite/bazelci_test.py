@@ -2000,6 +2000,8 @@ class FetchIncompatibleFlagsTest(unittest.TestCase):
             "--incompatible_bar=true",
             "incompatible_baz=a/b_1.2@e+f-g: desc",
             "incompatible_empty_val=: desc",
+            "experimental_foo",
+            "--noincompatible_x",
         ])
         self.assertEqual(
             result,
@@ -2009,6 +2011,8 @@ class FetchIncompatibleFlagsTest(unittest.TestCase):
                 "--incompatible_bar=true": "https://github.com/bazelbuild/bazel/issues/3",
                 "--incompatible_baz=a/b_1.2@e+f-g": "https://github.com/bazelbuild/bazel/issues/4",
                 "--incompatible_empty_val=": "https://github.com/bazelbuild/bazel/issues/5",
+                "--experimental_foo": "https://github.com/bazelbuild/bazel/issues/6",
+                "--noincompatible_x": "https://github.com/bazelbuild/bazel/issues/7",
             },
         )
         mock_eprint.assert_not_called()
@@ -2023,7 +2027,6 @@ class FetchIncompatibleFlagsTest(unittest.TestCase):
             "incompatible_x=a\n",
             "incompatible_x=a,--other_flag",
             "incompatible_é",
-            "enable_bzlmod: non-incompatible prefix",
             "incompatible_foo bar",
         ]
         result, mock_eprint = self._fetch(titles)
