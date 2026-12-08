@@ -176,7 +176,7 @@ resource "buildkite_pipeline_schedule" "refresh-linux-vm-image" {
   pipeline_id = buildkite_pipeline.create-linux-vm-image.id
   label       = "Refresh Linux VM image daily (Mon-Thu)"
   branch      = "master"
-  cronline    = "0 4 * * 1-4"
+  cronline    = "0 7 * * 1-4"
   message     = "Scheduled daily image refresh"
   env         = { BAZEL_REFRESH_VM_IMAGE = "1" }
 }
@@ -356,7 +356,7 @@ resource "buildkite_pipeline_schedule" "refresh-windows-vm-image" {
   pipeline_id = buildkite_pipeline.create-windows-vm-image.id
   label       = "Refresh Windows VM image daily (Mon-Thu)"
   branch      = "master"
-  cronline    = "0 5 * * 1-4"
+  cronline    = "0 8 * * 1-4"
   message     = "Scheduled daily image refresh"
   env         = { BAZEL_REFRESH_VM_IMAGE = "1" }
 }
