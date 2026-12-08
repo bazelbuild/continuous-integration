@@ -13,7 +13,7 @@ resource "buildkite_pipeline" "update-git-mirror-tar-ball" {
         "./gitbundle.sh"
       ],
       label = "Creating git mirror tar ball",
-      image = "gcr.io/bazel-public/ubuntu2204@sha256:a8fc286aaca55230a3c2dddd3a5311770e6f609fa31f53447866c3b3bfb74398"
+      image = "gcr.io/bazel-public/ubuntu2204@sha256:fb2ce7e6b5f2f91189ba0a8ad4ab6ef0dae06fdbfb5c68c12a1f9158b52990d9"
     }
   })
   allow_rebuilds             = true
@@ -72,7 +72,7 @@ resource "buildkite_pipeline" "mirror-bazel-external-deps" {
         "./tools/mirror_external_deps.py --upload"
       ],
       label = ":mirror: Mirror missing artifacts",
-      image = "gcr.io/bazel-public/ubuntu2204@sha256:a8fc286aaca55230a3c2dddd3a5311770e6f609fa31f53447866c3b3bfb74398"
+      image = "gcr.io/bazel-public/ubuntu2204@sha256:fb2ce7e6b5f2f91189ba0a8ad4ab6ef0dae06fdbfb5c68c12a1f9158b52990d9"
     }
   })
   allow_rebuilds             = true
@@ -143,7 +143,7 @@ resource "buildkite_pipeline" "create-linux-vm-image" {
         "bash -c 'set -euo pipefail; curl -s \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/pipelines/publish-vm-image.yml?$(date +%s)\" | tee /dev/tty | buildkite-agent pipeline upload --replace'"
       ],
       label = ":pipeline:",
-      image = "gcr.io/bazel-public/ubuntu2204@sha256:a8fc286aaca55230a3c2dddd3a5311770e6f609fa31f53447866c3b3bfb74398"
+      image = "gcr.io/bazel-public/ubuntu2204@sha256:fb2ce7e6b5f2f91189ba0a8ad4ab6ef0dae06fdbfb5c68c12a1f9158b52990d9"
     }
   })
   allow_rebuilds             = true
@@ -176,7 +176,7 @@ resource "buildkite_pipeline_schedule" "refresh-linux-vm-image" {
   pipeline_id = buildkite_pipeline.create-linux-vm-image.id
   label       = "Refresh Linux VM image daily (Mon-Thu)"
   branch      = "master"
-  cronline    = "0 4 * * 1-4"
+  cronline    = "0 7 * * 1-4"
   message     = "Scheduled daily image refresh"
   env         = { BAZEL_REFRESH_VM_IMAGE = "1" }
 }
@@ -193,11 +193,11 @@ resource "buildkite_pipeline" "collect-infra-ci-metrics" {
       commands = [
         "cd buildkite",
         "python3 -m pip install --upgrade pip setuptools wheel",
-        "python3 -m pip install pyyaml requests google-cloud-kms google-cloud-bigquery",
+        "python3 -m pip install pyyaml requests google-cloud-bigquery",
         "python3 collect_infra_metrics.py"
       ],
       label = ":chart_with_upwards_trend: Collect Infra CI-Metrics",
-      image = "gcr.io/bazel-public/ubuntu2204@sha256:a8fc286aaca55230a3c2dddd3a5311770e6f609fa31f53447866c3b3bfb74398"
+      image = "gcr.io/bazel-public/ubuntu2204@sha256:fb2ce7e6b5f2f91189ba0a8ad4ab6ef0dae06fdbfb5c68c12a1f9158b52990d9"
     }
   })
   allow_rebuilds             = true
@@ -323,7 +323,7 @@ resource "buildkite_pipeline" "create-windows-vm-image" {
         "bash -c 'set -euo pipefail; curl -s \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/pipelines/publish-vm-image.yml?$(date +%s)\" | tee /dev/tty | buildkite-agent pipeline upload --replace'"
       ],
       label = ":pipeline:",
-      image = "gcr.io/bazel-public/ubuntu2204@sha256:a8fc286aaca55230a3c2dddd3a5311770e6f609fa31f53447866c3b3bfb74398"
+      image = "gcr.io/bazel-public/ubuntu2204@sha256:fb2ce7e6b5f2f91189ba0a8ad4ab6ef0dae06fdbfb5c68c12a1f9158b52990d9"
     }
   })
   allow_rebuilds             = true
@@ -356,7 +356,7 @@ resource "buildkite_pipeline_schedule" "refresh-windows-vm-image" {
   pipeline_id = buildkite_pipeline.create-windows-vm-image.id
   label       = "Refresh Windows VM image daily (Mon-Thu)"
   branch      = "master"
-  cronline    = "0 5 * * 1-4"
+  cronline    = "0 8 * * 1-4"
   message     = "Scheduled daily image refresh"
   env         = { BAZEL_REFRESH_VM_IMAGE = "1" }
 }
@@ -480,7 +480,7 @@ resource "buildkite_pipeline" "docker-update" {
         "bash -c 'set -euo pipefail; curl -s \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/pipelines/docker-update.yml?$(date +%s)\" | tee /dev/tty | buildkite-agent pipeline upload --replace'"
       ],
       label = ":pipeline:",
-      image = "gcr.io/bazel-public/ubuntu2404@sha256:4bc65868dcac6d63d5ecca1685c7a41e8549a5f38e041ff1f2edc8101cf213b8"
+      image = "gcr.io/bazel-public/ubuntu2404@sha256:6f583984bc775015a0a5ec00e62f83d69a8cce5914003e3e23d7441b1db7fe3a"
     }
   })
   allow_rebuilds             = true

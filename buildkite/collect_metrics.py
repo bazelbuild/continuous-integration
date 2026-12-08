@@ -170,7 +170,7 @@ def parse_bep(filepath):
     target_shards = collections.defaultdict(set)
     target_status = {}
 
-    with open(filepath, "r") as f:
+    with open(filepath, "r", encoding="utf-8") as f:
         for line_num, line in enumerate(f, 1):
             if not line.strip():
                 continue
