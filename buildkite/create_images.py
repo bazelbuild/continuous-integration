@@ -123,6 +123,7 @@ def create_instance(instance_name, params, refresh=False):
             predefined_names=instance_name,
             machine_type=params.get("machine_type", DEFAULT_MACHINE_TYPE),
             network=params.get("network", "default"),
+            subnet=params.get("subnet", "default"),
             metadata_from_file=startup_script,
             boot_disk_type=params.get("boot_disk_type", DEFAULT_BOOT_DISK_TYPE),
             boot_disk_size=params.get("boot_disk_size", "500GB"),

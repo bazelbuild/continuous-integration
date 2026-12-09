@@ -16,6 +16,7 @@ default_vm:
   boot_disk_type: pd-ssd
   machine_type: c3d-standard-30
   network: default
+  subnet: default
   region: us-central1
   zones: us-central1-a,us-central1-b,us-central1-c,us-central1-f
   target_distribution_shape: ANY
