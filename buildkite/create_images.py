@@ -165,7 +165,11 @@ def workflow(name, params, refresh=False):
         deadline = time.monotonic() + SETUP_TIMEOUT_SECONDS
         try:
             # Continuously print the serial console (blocks until the VM shuts down or errors).
-            fail_on = "[setup-windows.ps1]: FATAL:" if "windows" in instance_name else None
+            fail_on = (
+                "[setup-windows.ps1]: FATAL:"
+                if "windows" in instance_name
+                else "startup-script: FATAL:"
+            )
             gcloud_utils.tail_serial_console(
                 instance_name, project=project, zone=zone, deadline=deadline, fail_on=fail_on
             )
@@ -197,6 +201,20 @@ def workflow(name, params, refresh=False):
             )
     finally:
         gcloud.delete_instance(instance_name, project=project, zone=zone)
+
+
+def annotate_error(message):
+    if os.environ.get("BUILDKITE") and shutil.which("buildkite-agent"):
+        subprocess.run(
+            [
+                "buildkite-agent",
+                "annotate",
+                "--style=error",
+                "--context=image-creation-failed",
+                message,
+            ],
+            check=False,
+        )
 
 
 def main(argv=None):
@@ -241,6 +259,11 @@ def main(argv=None):
             "Image creation failed for: {}".format(", ".join(n for n, _ in failed)),
             file=sys.stderr,
         )
+        summary = [
+            f"- `{n}`: {next((line for line in str(e).splitlines() if line.strip()), type(e).__name__)}"
+            for n, e in failed
+        ]
+        annotate_error("Image creation failed:\n" + "\n".join(summary))
         return 1
 
     return 0

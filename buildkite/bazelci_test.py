@@ -1684,5 +1684,355 @@ class DownloadBazelciAgentTest(unittest.TestCase):
         )
 
 
+class BuildkiteClientAuthTest(unittest.TestCase):
+    def _make_client(self):
+        with mock.patch(
+            "bazelci.execute_command_and_get_output", return_value="bkua_secret_token\n"
+        ):
+            return bazelci.BuildkiteClient("bazel", "bazel-bazel")
+
+    def test_build_url_with_params_excludes_access_token(self):
+        client = self._make_client()
+        self.assertEqual(
+            client._build_url_with_params("https://api.buildkite.com/v2/builds"),
+            "https://api.buildkite.com/v2/builds",
+        )
+        url = client._build_url_with_params(
+            "https://api.buildkite.com/v2/builds",
+            [("state[]", "running"), ("per_page", "100")],
+        )
+        self.assertEqual(
+            url,
+            "https://api.buildkite.com/v2/builds?state[]=running&per_page=100",
+        )
+        self.assertEqual(
+            client._build_url_with_params(
+                "https://api.buildkite.com/v2/builds?branch=master",
+                [("per_page", "100")],
+            ),
+            "https://api.buildkite.com/v2/builds?branch=master&per_page=100",
+        )
+        self.assertNotIn("access_token", url)
+        self.assertNotIn("bkua_secret_token", url)
+
+    def test_get_url_response_uses_authorization_header(self):
+        client = self._make_client()
+        fake_response = mock.MagicMock()
+        fake_response.status_code = 200
+        fake_response.ok = True
+        fake_response.content = b'{"ok": true}'
+        fake_response.headers = {}
+        with mock.patch("requests.get", return_value=fake_response) as mock_get:
+            body, next_url = client._get_url_response("https://api.buildkite.com/v2/test")
+        self.assertEqual(body, '{"ok": true}')
+        self.assertIsNone(next_url)
+        self.assertEqual(mock_get.call_args[0][0], "https://api.buildkite.com/v2/test")
+        self.assertEqual(
+            mock_get.call_args[1]["headers"],
+            {"Authorization": "Bearer bkua_secret_token"},
+        )
+
+    def test_trigger_new_build_uses_authorization_header(self):
+        client = self._make_client()
+        fake_resp = mock.MagicMock()
+        fake_resp.status_code = 201
+        fake_resp.text = '{"number": 42}'
+        with mock.patch.object(
+            client, "get_pipeline_info", return_value={"default_branch": "master"}
+        ), mock.patch("requests.post", return_value=fake_resp) as mock_post:
+            result = client.trigger_new_build("abc123")
+        self.assertEqual(result, {"number": 42})
+        called_url = mock_post.call_args[0][0]
+        self.assertNotIn("access_token", called_url)
+        self.assertNotIn("bkua_secret_token", called_url)
+        self.assertEqual(
+            mock_post.call_args[1]["headers"],
+            {"Authorization": "Bearer bkua_secret_token"},
+        )
+
+    def test_trigger_job_retry_uses_authorization_header(self):
+        client = self._make_client()
+        fake_resp = mock.MagicMock()
+        fake_resp.status_code = 200
+        fake_resp.text = '{"id": "job-1"}'
+        with mock.patch("requests.put", return_value=fake_resp) as mock_put:
+            result = client.trigger_job_retry(42, "job-1")
+        self.assertEqual(result, {"id": "job-1"})
+        called_url = mock_put.call_args[0][0]
+        self.assertNotIn("access_token", called_url)
+        self.assertNotIn("bkua_secret_token", called_url)
+        self.assertEqual(
+            mock_put.call_args[1]["headers"],
+            {"Authorization": "Bearer bkua_secret_token"},
+        )
+
+
+class PipelineUploadTest(unittest.TestCase):
+    def test_upload_project_pipeline_step_disables_interpolation(self):
+        step = bazelci.upload_project_pipeline_step(
+            project_name="MyProject",
+            git_repository="https://github.com/org/repo.git",
+            http_config=None,
+            file_config=".bazelci/presubmit.yml",
+        )
+        self.assertTrue(
+            any(
+                "buildkite-agent pipeline upload --no-interpolation" in cmd
+                for cmd in step["command"]
+            ),
+            f"Expected --no-interpolation in commands: {step['command']}",
+        )
+
+
+class ApplyTaskEnvironmentTest(unittest.TestCase):
+    def test_ignores_protected_buildkite_vars(self):
+        env = {
+            "BUILDKITE_BRANCH": "pr-branch",
+            "BUILDKITE_PULL_REQUEST": "123",
+            "BUILDKITE_PULL_REQUEST_REPO": "https://github.com/attacker/bazel.git",
+            "BAZELCI_GITHUB_REF": "testing",
+            "EXISTING_VAR": "value",
+        }
+        with mock.patch.dict(os.environ, env, clear=True):
+            bazelci.apply_task_environment(
+                {
+                    "BUILDKITE_BRANCH": "master",
+                    "buildkite_pull_request": "false",
+                    "BUILDKITE_PULL_REQUEST_REPO": "",
+                    "bazelci_github_ref": "pr-branch",
+                    "CUSTOM_FLAG": True,
+                    "EXPANDED_VAR": "${EXISTING_VAR}-extended",
+                }
+            )
+            self.assertEqual(os.environ["BUILDKITE_BRANCH"], "pr-branch")
+            self.assertEqual(os.environ["BUILDKITE_PULL_REQUEST"], "123")
+            self.assertEqual(
+                os.environ["BUILDKITE_PULL_REQUEST_REPO"],
+                "https://github.com/attacker/bazel.git",
+            )
+            self.assertNotIn("buildkite_pull_request", dict(os.environ))
+            self.assertEqual(os.environ["BAZELCI_GITHUB_REF"], "testing")
+            self.assertNotIn("bazelci_github_ref", dict(os.environ))
+            self.assertEqual(os.environ["CUSTOM_FLAG"], "True")
+            self.assertEqual(os.environ["EXPANDED_VAR"], "value-extended")
+
+
+class BazelServerLogsTest(unittest.TestCase):
+    def setUp(self):
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmpdir.cleanup)
+        self.root = os.path.realpath(self._tmpdir.name)
+        self.output_base = os.path.join(self.root, "output_base")
+        self.workspace = os.path.join(self.root, "workspace")
+        self.dest = os.path.join(self.root, "dest")
+        self.temp = os.path.join(self.root, "temp")
+        os.makedirs(os.path.join(self.output_base, "server"))
+        os.makedirs(self.workspace)
+        os.makedirs(self.temp)
+
+    def _write(self, path, mtime=None):
+        with open(path, "w") as f:
+            f.write(os.path.basename(path))
+        if mtime is not None:
+            os.utime(path, (mtime, mtime))
+
+    def _collect(self, since=0):
+        with mock.patch.object(bazelci, "is_mac", return_value=False), mock.patch.object(
+            bazelci.tempfile, "gettempdir", return_value=self.temp
+        ):
+            return sorted(
+                bazelci.collect_bazel_server_logs(
+                    self.dest, self.output_base, self.workspace, since
+                )
+            )
+
+    def test_find_workspace_root(self):
+        subdir = os.path.join(self.workspace, "a", "b")
+        os.makedirs(subdir)
+        self.assertEqual(bazelci.find_workspace_root(subdir), subdir)
+        self._write(os.path.join(self.workspace, "MODULE.bazel"))
+        self.assertEqual(bazelci.find_workspace_root(subdir), self.workspace)
+        self.assertEqual(bazelci.find_workspace_root(self.workspace), self.workspace)
+
+    def test_collects_server_logs(self):
+        log = os.path.join(self.output_base, "java.log.host.user.log.java.20261204-151039.1728")
+        self._write(log)
+        if not bazelci.is_windows():
+            os.symlink(log, os.path.join(self.output_base, "java.log"))
+        self._write(os.path.join(self.output_base, "server", "jvm.out"))
+        self._write(os.path.join(self.workspace, "hs_err_pid1728.log"))
+        self._write(os.path.join(self.workspace, "BUILD"))
+
+        self.assertEqual(
+            self._collect(), ["hs_err_pid1728.log", os.path.basename(log), "jvm.out"]
+        )
+        with open(os.path.join(self.dest, "jvm.out")) as f:
+            self.assertEqual(f.read(), "jvm.out")
+
+    def test_ignores_logs_from_earlier_jobs(self):
+        self._write(os.path.join(self.output_base, "java.log.old"), mtime=1000)
+        self._write(os.path.join(self.output_base, "java.log.new"), mtime=3000)
+        self._write(os.path.join(self.workspace, "hs_err_pid1.log"), mtime=1000)
+
+        self.assertEqual(self._collect(since=2000), ["java.log.new"])
+
+    def test_collects_macos_crash_reports(self):
+        home = os.path.join(self.root, "home")
+        reports = os.path.join(home, "Library", "Logs", "DiagnosticReports")
+        os.makedirs(reports)
+        self._write(os.path.join(reports, "java-2026-12-04-151109.ips"))
+        real_glob = bazelci.glob
+        system_reports_glob = os.path.join("/Library/Logs/DiagnosticReports", "*")
+
+        def fake_expanduser(path):
+            if path.startswith("~/"):
+                return os.path.join(home, *path[2:].split("/"))
+            return path
+
+        def fake_glob(pattern):
+            if pattern == system_reports_glob:
+                return []
+            return real_glob(pattern)
+
+        with mock.patch.object(bazelci, "is_mac", return_value=True), mock.patch.object(
+            bazelci.os.path, "expanduser", side_effect=fake_expanduser
+        ), mock.patch.object(bazelci, "glob", side_effect=fake_glob), mock.patch.object(
+            bazelci.tempfile, "gettempdir", return_value=self.temp
+        ):
+            copied = bazelci.collect_bazel_server_logs(self.dest, None, self.workspace, 0)
+
+        self.assertEqual(copied, [os.path.join("DiagnosticReports", "java-2026-12-04-151109.ips")])
+
+    def _handle_failure(self, exit_code):
+        error = subprocess.CalledProcessError(exit_code, ["bazel", "build"])
+        env = {"OUTPUT_BASE": self.output_base}
+        with mock.patch.dict(os.environ, env), mock.patch.object(
+            bazelci, "local_run_only", return_value=False
+        ), mock.patch.object(bazelci, "is_mac", return_value=False), mock.patch.object(
+            bazelci.os, "getcwd", return_value=self.workspace
+        ), mock.patch.object(
+            bazelci.tempfile, "gettempdir", return_value=self.temp
+        ), mock.patch.object(
+            bazelci, "_PROCESS_START_TIME", 0
+        ), mock.patch.object(
+            bazelci, "execute_command"
+        ) as mock_exec:
+            with self.assertRaises(bazelci.BuildkiteException) as cm:
+                bazelci.handle_bazel_failure(error, "build")
+        self.assertEqual(cm.exception.exit_code, exit_code)
+        return mock_exec
+
+    def test_uploads_logs_after_server_crash(self):
+        self._write(os.path.join(self.output_base, "server", "jvm.out"))
+
+        mock_exec = self._handle_failure(37)
+
+        mock_exec.assert_called_once_with(
+            ["buildkite-agent", "artifact", "upload", "bazel_server_logs/**/*"],
+            cwd=mock.ANY,
+            timeout=bazelci._SERVER_LOGS_UPLOAD_TIMEOUT_SECONDS,
+        )
+
+    def test_no_upload_after_usual_failure(self):
+        self._write(os.path.join(self.output_base, "server", "jvm.out"))
+
+        for exit_code in (1, 3):
+            with self.subTest(exit_code=exit_code):
+                self._handle_failure(exit_code).assert_not_called()
+
+    def test_no_upload_without_logs(self):
+        self._handle_failure(37).assert_not_called()
+
+    def test_upload_error_does_not_hide_bazel_failure(self):
+        with mock.patch.object(
+            bazelci, "collect_bazel_server_logs", side_effect=RuntimeError("boom")
+        ):
+            self._handle_failure(37).assert_not_called()
+
+
+class GetLastGreenCommitByUrlTest(unittest.TestCase):
+    _URL = "gs://bazel-untrusted-last-green-commits/last_green_commit/example"
+
+    def test_accepts_valid_sha(self):
+        sha = "0123456789abcdef0123456789abcdef01234567"
+        with mock.patch.object(
+            bazelci.subprocess, "check_output", return_value=f"  {sha}\n".encode("utf-8")
+        ), mock.patch.object(bazelci, "eprint") as mock_eprint:
+            self.assertEqual(bazelci.get_last_green_commit_by_url(self._URL), sha)
+        mock_eprint.assert_not_called()
+
+    def test_rejects_invalid_values(self):
+        for value in ("", "abc1234", "a" * 41, "A" * 40, "g" * 40, "origin/main", "--upload-pack=/bin/sh", "not a commit"):
+            with self.subTest(value=value), mock.patch.object(
+                bazelci.subprocess, "check_output", return_value=value.encode("utf-8")
+            ), mock.patch.object(bazelci, "eprint") as mock_eprint:
+                self.assertIsNone(bazelci.get_last_green_commit_by_url(self._URL))
+                mock_eprint.assert_called_once()
+
+    def test_returns_none_when_gsutil_fails(self):
+        with mock.patch.object(
+            bazelci.subprocess,
+            "check_output",
+            side_effect=subprocess.CalledProcessError(1, "gsutil"),
+        ), mock.patch.object(bazelci, "eprint") as mock_eprint:
+            self.assertIsNone(bazelci.get_last_green_commit_by_url(self._URL))
+        mock_eprint.assert_not_called()
+
+
+class FetchIncompatibleFlagsTest(unittest.TestCase):
+    def _fetch(self, titles):
+        items = [
+            {"title": title, "html_url": f"https://github.com/bazelbuild/bazel/issues/{i}"}
+            for i, title in enumerate(titles, start=1)
+        ]
+        env = {k: v for k, v in os.environ.items() if k != "INCOMPATIBLE_FLAGS"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(
+            bazelci.subprocess,
+            "check_output",
+            return_value=json.dumps({"items": items}).encode("utf-8"),
+        ), mock.patch.object(bazelci, "eprint") as mock_eprint:
+            return bazelci.fetch_incompatible_flags(), mock_eprint
+
+    def test_accepts_valid_flag_titles(self):
+        result, mock_eprint = self._fetch([
+            "incompatible_auto_exec_groups",
+            "incompatible_foo: some description",
+            "--incompatible_bar=true",
+            "incompatible_baz=a/b_1.2@e+f-g: desc",
+            "incompatible_empty_val=: desc",
+            "experimental_foo",
+            "--noincompatible_x",
+        ])
+        self.assertEqual(
+            result,
+            {
+                "--incompatible_auto_exec_groups": "https://github.com/bazelbuild/bazel/issues/1",
+                "--incompatible_foo": "https://github.com/bazelbuild/bazel/issues/2",
+                "--incompatible_bar=true": "https://github.com/bazelbuild/bazel/issues/3",
+                "--incompatible_baz=a/b_1.2@e+f-g": "https://github.com/bazelbuild/bazel/issues/4",
+                "--incompatible_empty_val=": "https://github.com/bazelbuild/bazel/issues/5",
+                "--experimental_foo": "https://github.com/bazelbuild/bazel/issues/6",
+                "--noincompatible_x": "https://github.com/bazelbuild/bazel/issues/7",
+            },
+        )
+        mock_eprint.assert_not_called()
+
+    def test_rejects_invalid_flag_titles(self):
+        titles = [
+            '--incompatible_x=";id;#',
+            "incompatible_x=$(id)",
+            "incompatible_x=`id`",
+            "incompatible_x=a|b",
+            "incompatible_x=a&b",
+            "incompatible_x=a\n",
+            "incompatible_x=a,--other_flag",
+            "incompatible_é",
+            "incompatible_foo bar",
+        ]
+        result, mock_eprint = self._fetch(titles)
+        self.assertEqual(result, {})
+        self.assertEqual(mock_eprint.call_count, len(titles))
+
+
 if __name__ == "__main__":
     unittest.main()
