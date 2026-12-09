@@ -17,6 +17,7 @@ default_vm:
   machine_type: c3d-standard-30
   network: default
   subnet: default
+  address: false
   region: us-central1
   zones: us-central1-a,us-central1-b,us-central1-c,us-central1-f
   target_distribution_shape: ANY
@@ -41,7 +42,6 @@ instance_groups:
     service_account: buildkite-testing@bazel-untrusted.iam.gserviceaccount.com
     image_family: bk-testing-docker
     metadata_from_file: startup-script=startup-docker-pdssd.sh
-    address: false
   - name: bk-trusted-docker
     count: 20
     project: bazel-public
@@ -66,7 +66,6 @@ instance_groups:
     metadata_from_file: startup-script=startup-docker-pdssd.sh
     machine_type: c4a-standard-8
     boot_disk_type: hyperdisk-balanced
-    address: false
   - name: bk-trusted-docker-arm64
     count: 20
     project: bazel-public
@@ -87,7 +86,6 @@ instance_groups:
     service_account: buildkite-testing@bazel-untrusted.iam.gserviceaccount.com
     image_family: bk-testing-windows
     metadata_from_file: windows-startup-script-ps1=startup-windows-pdssd.ps1
-    address: false
   - name: bk-trusted-windows
     count: 10
     project: bazel-public

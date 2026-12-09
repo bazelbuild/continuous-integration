@@ -37,6 +37,7 @@ IMAGE_CREATION_VMS = {
     "bk-testing-docker": {
         "project": "bazel-public",
         "region": "us-central1",
+        "address": False,
         "source_image_project": "ubuntu-os-cloud",
         "source_image_family": "ubuntu-2204-lts",
         "setup_script": "setup-docker.sh",
@@ -48,6 +49,7 @@ IMAGE_CREATION_VMS = {
     "bk-testing-docker-arm64": {
         "project": "bazel-public",
         "region": "us-central1",
+        "address": False,
         "source_image_project": "ubuntu-os-cloud",
         "source_image_family": "ubuntu-2204-lts-arm64",
         "setup_script": "setup-docker.sh",
@@ -61,6 +63,7 @@ IMAGE_CREATION_VMS = {
     "bk-testing-windows": {
         "project": "bazel-public",
         "region": "us-central1",
+        "address": False,
         "source_image_project": "windows-cloud",
         "source_image_family": "windows-2025", # vs build tools failed to install on windows-2022-core
         "setup_script": "setup-windows.ps1",
@@ -116,6 +119,10 @@ def create_instance(instance_name, params, refresh=False):
                 "image-family": params["source_image_family"],
             }
 
+        extra_kwargs = {}
+        if "address" in params:
+            extra_kwargs["address"] = params["address"]
+
         return gcloud.bulk_create_instances(
             project=params["project"],
             region=params["region"],
@@ -128,6 +135,7 @@ def create_instance(instance_name, params, refresh=False):
             boot_disk_type=params.get("boot_disk_type", DEFAULT_BOOT_DISK_TYPE),
             boot_disk_size=params.get("boot_disk_size", "500GB"),
             format="value(instances[0].zone.basename())",
+            **extra_kwargs,
             **image,
         ).stdout.strip()
     finally:
