@@ -12,6 +12,8 @@ gcloud compute instances create \
     --boot-disk-size 20GB \
     --machine-type n1-standard-1 \
     --zone us-central1-a \
+    --subnet default \
+    --no-address \
     --image-project=ubuntu-os-cloud \
     --image-family=ubuntu-2404-lts-amd64 \
     --scopes cloud-platform \
