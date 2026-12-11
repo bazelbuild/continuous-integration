@@ -15,7 +15,10 @@
 # limitations under the License.
 
 import os
+import pathlib
+import subprocess
 import sys
+import tempfile
 
 os.environ["BUILDKITE_ORGANIZATION_SLUG"] = "bazel"
 os.environ["BUILDKITE_PIPELINE_SLUG"] = "test"
@@ -48,6 +51,88 @@ class BazelMajorVersionTest(unittest.TestCase):
         for version, expected in self._DATA.items():
             with self.subTest(version=version):
                 self.assertEqual(code_under_test.bazel_major_version(version), expected)
+
+
+class BcrPresubmitValidationTest(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.repo = pathlib.Path(self.tmpdir.name)
+        self.orig_cwd = os.getcwd()
+        os.chdir(self.repo)
+        self._git("init", "-b", "main")
+        self._git("config", "user.name", "Test User")
+        self._git("config", "user.email", "test@example.com")
+        self._git("config", "commit.gpgsign", "false")
+
+        mod_dir = self.repo / "modules" / "foo" / "1.0"
+        mod_dir.mkdir(parents=True)
+        (mod_dir / "source.json").write_text('{"url": "https://example.com/a.tar.gz"}\n')
+        (mod_dir / "MODULE.bazel").write_text('module(name = "foo", version = "1.0")\n')
+        self._git("add", ".")
+        self._git("commit", "-m", "initial")
+        self._git("checkout", "-b", "pr")
+
+    def tearDown(self):
+        os.chdir(self.orig_cwd)
+        self.tmpdir.cleanup()
+
+    def _git(self, *args):
+        return subprocess.run(["git", *args], check=True, capture_output=True, text=True)
+
+    def test_adding_new_module_version_passes(self):
+        new_dir = self.repo / "modules" / "foo" / "2.0"
+        new_dir.mkdir(parents=True)
+        (new_dir / "source.json").write_text('{"url": "https://example.com/b.tar.gz"}\n')
+        self._git("add", ".")
+        self._git("commit", "-m", "add foo@2.0")
+
+        code_under_test.validate_no_symlinks_in_modules()
+        code_under_test.validate_existing_modules_are_not_modified()
+
+    def test_type_change_to_symlink_rejected_by_existing_module_check(self):
+        target = self.repo / "modules" / "foo" / "1.0" / "source.json"
+        target.unlink()
+        target.symlink_to("../2.0/source.json")
+        self._git("add", ".")
+        self._git("commit", "-m", "replace source.json with symlink")
+
+        with self.assertRaises(code_under_test.BcrPipelineException):
+            code_under_test.validate_existing_modules_are_not_modified()
+
+    def test_rename_of_existing_module_file_rejected(self):
+        self._git("mv", "modules/foo/1.0/source.json", "renamed_source.json")
+        self._git("commit", "-m", "rename source.json")
+
+        with self.assertRaises(code_under_test.BcrPipelineException):
+            code_under_test.validate_existing_modules_are_not_modified()
+
+    def test_symlink_under_modules_rejected(self):
+        new_dir = self.repo / "modules" / "foo" / "2.0"
+        new_dir.mkdir(parents=True)
+        (new_dir / "presubmit.yml").symlink_to("../../../README.md")
+        self._git("add", ".")
+        self._git("commit", "-m", "add symlink in new module")
+
+        with self.assertRaises(code_under_test.BcrPipelineException):
+            code_under_test.validate_no_symlinks_in_modules()
+
+    def test_submodule_under_modules_rejected(self):
+        head_sha = self._git("rev-parse", "HEAD").stdout.strip()
+        self._git("update-index", "--add", "--cacheinfo", f"160000,{head_sha},modules/foo/2.0/sub")
+        self._git("commit", "-m", "add submodule under modules")
+
+        with self.assertRaises(code_under_test.BcrPipelineException):
+            code_under_test.validate_no_symlinks_in_modules()
+
+    def test_gitmodules_rejected(self):
+        (self.repo / ".gitmodules").write_text(
+            '[submodule "sub"]\n\tpath = sub\n\turl = https://example.com/sub.git\n'
+        )
+        self._git("add", ".gitmodules")
+        self._git("commit", "-m", "add .gitmodules")
+
+        with self.assertRaises(code_under_test.BcrPipelineException):
+            code_under_test.validate_no_symlinks_in_modules()
 
 
 if __name__ == "__main__":
