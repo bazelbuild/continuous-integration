@@ -7,7 +7,9 @@ pr_number = os.environ["INPUT_PR_NUMBER"] if triggered_on == "closed" else os.en
 milestone_title = os.environ["INPUT_MILESTONE_TITLE"]
 milestoned_issue_number = os.environ["INPUT_MILESTONED_ISSUE_NUMBER"]
 
-issue_data = requests.get(f"https://api.github.com/repos/{input_data['api_repo_name']}/issues/{pr_number}", headers=headers).json()
+response = requests.get(f"https://api.github.com/repos/{input_data['api_repo_name']}/issues/{pr_number}", headers=headers)
+response.raise_for_status()
+issue_data = response.json()
 
 # Check if the PR is closed.
 if issue_data["state"] != "closed":

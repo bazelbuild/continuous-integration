@@ -7,6 +7,7 @@ class PushCpException(Exception):
 def get_commit_id(pr_number, actor_name, action_event, api_repo_name):
     params = {"per_page": 100}
     response = requests.get(f'https://api.github.com/repos/{api_repo_name}/issues/{pr_number}/events', headers=headers, params=params)
+    response.raise_for_status()
     commit_id = None
     for event in response.json():
         if (event["actor"]["login"] in actor_name) and (event["commit_id"] != None) and (commit_id == None) and (event["event"] == action_event):
@@ -22,6 +23,7 @@ def get_commit_id(pr_number, actor_name, action_event, api_repo_name):
 def get_reviewers(pr_number, api_repo_name, issues_data):
     if "pull_request" not in issues_data: return []
     r = requests.get(f'https://api.github.com/repos/{api_repo_name}/pulls/{pr_number}/reviews', headers=headers)
+    r.raise_for_status()
     approvers_list = []
     for review in r.json():
         if review["state"] == "APPROVED": approvers_list.append(review["user"]["login"])
@@ -36,6 +38,7 @@ def extract_release_numbers_data(pr_number, api_repo_name):
                 "milestone": milestone["number"]
             }
             r = requests.get(f'https://api.github.com/repos/{api_repo_name}/issues', headers=headers, params=params)
+            r.raise_for_status()
             for issue in r.json():
                 if issue["body"] == f'Forked from #{pr_number}' and issue["state"] == "open":
                     results[milestone["title"]] = issue["number"]
@@ -43,6 +46,7 @@ def extract_release_numbers_data(pr_number, api_repo_name):
         return results
 
     response_milestones = requests.get(f'https://api.github.com/repos/{api_repo_name}/milestones', headers=headers)
+    response_milestones.raise_for_status()
     all_milestones = list(map(lambda n: {"title": n["title"].split("release blockers")[0].replace(" ", ""), "number": n["number"]}, response_milestones.json()))
     milestoned_issues = get_milestoned_issues(all_milestones, pr_number)
     return milestoned_issues
@@ -166,7 +170,9 @@ def get_cherry_picked_pr_number(head_branch, release_branch):
         "base": release_branch,
         "state": "open"
     }
-    r = requests.get(f'https://api.github.com/repos/{upstream_repo}/pulls', headers=headers, params=params).json()
+    response = requests.get(f'https://api.github.com/repos/{upstream_repo}/pulls', headers=headers, params=params)
+    response.raise_for_status()
+    r = response.json()
     if len(r) == 1: return r[0]["number"]
     else: raise Exception(f"Could not find the cherry-picked PR number \ncc: @bazelbuild/triage")
 
@@ -183,12 +189,14 @@ def create_pr(reviewers, release_number, labels, pr_title, pr_body, release_bran
 
 def get_labels(pr_number, api_repo_name):
     r = requests.get(f'https://api.github.com/repos/{api_repo_name}/issues/{pr_number}/labels', headers=headers)
+    r.raise_for_status()
     labels_list = list(filter(lambda label: "area" in label or "team" in label, list(map(lambda x: x["name"], r.json()))))
     if "awaiting-review" not in labels_list: labels_list.append("awaiting-review")
     return labels_list
 
 def get_pr_title_body(commit_id, api_repo_name):
-    response_commit = requests.get(f"https://api.github.com/repos/{api_repo_name}/commits/{commit_id}")
+    response_commit = requests.get(f"https://api.github.com/repos/{api_repo_name}/commits/{commit_id}", headers=headers)
+    response_commit.raise_for_status()
     original_msg = response_commit.json()["commit"]["message"]
     pr_title = original_msg[:original_msg.index("\n\n")] if "\n\n" in original_msg else original_msg
     commit_str_body = f"Commit https://github.com/{api_repo_name}/commit/{commit_id}"
