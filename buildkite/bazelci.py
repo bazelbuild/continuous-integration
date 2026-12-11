@@ -40,6 +40,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from typing import List
 import urllib.error
@@ -839,7 +840,9 @@ MAX_TASK_NUMBER = 128
 
 _TEST_BEP_FILE = "test_bep.json"
 _BUILD_BEP_FILE = "build_bep.json"
-_BEP_UPLOAD_TIMEOUT_SECONDS = 2 * 60 * 60
+_JAVA_LOG_UPLOAD_TIMEOUT_SECONDS = 2 * 60 * 60
+# How long the BEP uploader may run after the test command has ended.
+_BEP_UPLOAD_GRACE_PERIOD_SECONDS = 30 * 60
 _SERVER_LOGS_UPLOAD_TIMEOUT_SECONDS = 5 * 60
 _SERVER_LOGS_DIR = "bazel_server_logs"
 # Bazel exit codes for usual failures: build failed, bad command line, tests failed, no tests
@@ -1855,9 +1858,14 @@ def execute_commands(
         # Create an empty test_bep_file so that the bazelci-agent can start to follow the file right away. Otherwise,
         # there is a race between when bazelci-agent starts to read the file and when Bazel creates the file.
         open(test_bep_file, "w").close()
+        test_finished = threading.Event()
         with concurrent.futures.ThreadPoolExecutor() as executor:
             future = executor.submit(
-                upload_test_logs_from_bep, test_bep_file, tmpdir, monitor_flaky_tests
+                upload_test_logs_from_bep,
+                test_bep_file,
+                tmpdir,
+                monitor_flaky_tests,
+                test_finished,
             )
             try:
                 execute_bazel_test(
@@ -1870,6 +1878,7 @@ def execute_commands(
                     monitor_flaky_tests,
                 )
             finally:
+                test_finished.set()
                 if json_profile_out_test:
                     upload_log_file(json_profile_out_test, tmpdir)
                 if capture_corrupted_outputs_dir_test:
@@ -1879,7 +1888,7 @@ def execute_commands(
                     upload_log_file(
                         os.path.join(output_base, "java.log"),
                         tmpdir,
-                        timeout=_BEP_UPLOAD_TIMEOUT_SECONDS,
+                        timeout=_JAVA_LOG_UPLOAD_TIMEOUT_SECONDS,
                     )
                 except Exception as ex:
                     eprint(f"Failed to upload java.log: {ex}")
@@ -3319,26 +3328,42 @@ def execute_bazel_coverage(bazel_version, bazel_binary, platform, flags, targets
         handle_bazel_failure(e, "coverage")
 
 
-def upload_test_logs_from_bep(bep_file, tmpdir, monitor_flaky_tests):
+def upload_test_logs_from_bep(bep_file, tmpdir, monitor_flaky_tests, test_finished):
+    """Uploads test logs while the test command runs.
+
+    The uploader follows the BEP file and exits after Bazel writes the last event. It can run
+    as long as the test command runs. After `test_finished` is set, the uploader gets a grace
+    period to upload the remaining logs. If it is still running after that, it is killed.
+    """
     if local_run_only():
         return
 
     bazelci_agent_binary = download_bazelci_agent(tmpdir)
+    args = [
+        bazelci_agent_binary,
+        "artifact",
+        "upload",
+        "--debug",  # Force BEP upload for non-flaky failures
+        "--mode=buildkite",
+        "--build_event_json_file={}".format(bep_file),
+    ] + (["--monitor_flaky_tests"] if monitor_flaky_tests else [])
+    eprint(" ".join(args))
+    process = subprocess.Popen(args, env=os.environ)
     try:
-        execute_command(
-            [
-                bazelci_agent_binary,
-                "artifact",
-                "upload",
-                "--debug",  # Force BEP upload for non-flaky failures
-                "--mode=buildkite",
-                "--build_event_json_file={}".format(bep_file),
-            ]
-            + (["--monitor_flaky_tests"] if monitor_flaky_tests else []),
-            timeout=_BEP_UPLOAD_TIMEOUT_SECONDS,
+        test_finished.wait()
+        returncode = process.wait(timeout=_BEP_UPLOAD_GRACE_PERIOD_SECONDS)
+    except subprocess.TimeoutExpired:
+        eprint(
+            "Uploading test logs from BEP did not finish {} seconds after the tests ended. "
+            "Some test logs may be missing.".format(_BEP_UPLOAD_GRACE_PERIOD_SECONDS)
         )
-    except subprocess.TimeoutExpired as e:
-        eprint("Uploading test logs from BEP timed out: {}".format(e))
+        return
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+    if returncode != 0:
+        raise subprocess.CalledProcessError(returncode, args)
 
 
 def upload_log_file(log_file_path, tmpdir, timeout=None):
