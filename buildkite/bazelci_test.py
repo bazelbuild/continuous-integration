@@ -24,6 +24,7 @@ import json
 import shlex
 import subprocess
 import tempfile
+import threading
 import unittest
 from unittest import mock
 import yaml
@@ -968,15 +969,64 @@ class ExecuteCommandTimeout(unittest.TestCase):
         with self.assertRaises(bazelci.subprocess.TimeoutExpired):
             bazelci.execute_command(["sleep", "5"], timeout=0.2)
 
-    def test_upload_test_logs_from_bep_does_not_raise_on_timeout(self):
+
+class UploadTestLogsFromBep(unittest.TestCase):
+    def _upload(self, process, test_finished):
         with mock.patch.object(
             bazelci, "download_bazelci_agent", return_value="bazelci-agent"
-        ), mock.patch.object(
-            bazelci,
-            "execute_command",
-            side_effect=bazelci.subprocess.TimeoutExpired(cmd="bazelci-agent", timeout=7200),
-        ):
-            bazelci.upload_test_logs_from_bep("bep.json", "/tmp", monitor_flaky_tests=False)
+        ), mock.patch.object(bazelci.subprocess, "Popen", return_value=process):
+            bazelci.upload_test_logs_from_bep(
+                "bep.json", "/tmp", monitor_flaky_tests=False, test_finished=test_finished
+            )
+
+    def test_uploader_is_not_limited_while_tests_run(self):
+        test_finished = threading.Event()
+        tests_finished_at_wait = []
+
+        def wait(timeout=None):
+            tests_finished_at_wait.append(test_finished.is_set())
+            return 0
+
+        process = mock.Mock()
+        process.wait.side_effect = wait
+        process.poll.return_value = 0
+
+        upload = threading.Thread(target=self._upload, args=(process, test_finished))
+        upload.start()
+        upload.join(timeout=0.2)
+        self.assertTrue(upload.is_alive())
+        process.wait.assert_not_called()
+
+        test_finished.set()
+        upload.join(timeout=10)
+        self.assertFalse(upload.is_alive())
+        self.assertEqual(tests_finished_at_wait, [True])
+        process.wait.assert_called_once_with(timeout=bazelci._BEP_UPLOAD_GRACE_PERIOD_SECONDS)
+        process.kill.assert_not_called()
+
+    def test_uploader_is_killed_after_grace_period(self):
+        test_finished = threading.Event()
+        test_finished.set()
+        process = mock.Mock()
+        process.wait.side_effect = [
+            bazelci.subprocess.TimeoutExpired(cmd="bazelci-agent", timeout=1),
+            -9,
+        ]
+        process.poll.return_value = None
+
+        self._upload(process, test_finished)
+
+        process.kill.assert_called_once_with()
+
+    def test_uploader_failure_is_raised(self):
+        test_finished = threading.Event()
+        test_finished.set()
+        process = mock.Mock()
+        process.wait.return_value = 1
+        process.poll.return_value = 1
+
+        with self.assertRaises(bazelci.subprocess.CalledProcessError):
+            self._upload(process, test_finished)
 
 
 class EolPlatforms(unittest.TestCase):

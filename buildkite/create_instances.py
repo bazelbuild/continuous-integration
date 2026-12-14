@@ -51,6 +51,19 @@ def create_instance_group(config):
         timestamp = datetime.now().strftime("%Y%m%dt%H%M%S")
         template_name = "{}-{}".format(instance_group_name, timestamp)
 
+        # Pass region when subnet is configured so gcloud attaches the right
+        # regional subnetwork without prompting.
+        template_kwargs = dict(config)
+        if "subnet" in template_kwargs:
+            template_region = region or (zone.rsplit("-", 1)[0] if zone else None)
+            if template_region:
+                template_kwargs["region"] = template_region
+
+        # Create the new instance template before deleting the existing MIG so a
+        # template creation failure never leaves the MIG missing.
+        gcloud.create_instance_template(template_name, project=project, **template_kwargs)
+        print(f"Created instance template {template_name}")
+
         if update_mode != "in_place" and zone is not None:
             if (
                 gcloud.delete_instance_group(
@@ -67,10 +80,6 @@ def create_instance_group(config):
                 == 0
             ):
                 print(f"Deleted existing instance group: {instance_group_name}")
-
-        # Create the new instance template.
-        gcloud.create_instance_template(template_name, project=project, **config)
-        print(f"Created instance template {template_name}")
 
         # in_place only swaps the template; VMs pick it up per job; other changes need recreating.
         if update_mode == "in_place":

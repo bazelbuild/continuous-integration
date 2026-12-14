@@ -2,7 +2,24 @@ const { getInput, setFailed } = require('@actions/core');
 const { context, getOctokit } = require("@actions/github");
 const path = require('path');
 
-async function _processAllPrFiles(octokit, owner, repo, prNumber, fileProcessor) {
+// Matches Bazel's RepositoryName.VALID_MODULE_NAME:
+// https://bazel.build/rules/lib/globals/module#module
+// https://github.com/bazelbuild/bazel/blob/master/src/main/java/com/google/devtools/build/lib/cmdline/RepositoryName.java
+const MODULE_NAME_REGEX = /^[a-z]([a-z0-9._-]*[a-z0-9])?$/;
+
+// Matches Bazel's Version.PATTERN with non-empty dot-separated release/prerelease identifiers:
+// https://bazel.build/external/module#version_format
+// https://github.com/bazelbuild/bazel/blob/master/src/main/java/com/google/devtools/build/lib/bazel/bzlmod/Version.java
+const MODULE_VERSION_REGEX = /^[a-zA-Z0-9]+(?:\.[a-zA-Z0-9]+)*(?:-[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?(?:\+[a-zA-Z0-9.-]+)?$/;
+
+class InvalidModulePathError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'InvalidModulePathError';
+  }
+}
+
+async function _processAllPrFiles(octokit, owner, repo, prNumber, fileProcessor, initialAccumulate = new Set()) {
   // Fetch the PR's initial head commit SHA to ensure consistency.
   const { data: prInfo } = await octokit.rest.pulls.get({
     owner,
@@ -11,7 +28,7 @@ async function _processAllPrFiles(octokit, owner, repo, prNumber, fileProcessor)
   });
   const initialHeadSha = prInfo.head.sha;
 
-  const accumulate = new Set();
+  const accumulate = initialAccumulate;
   const perPage = 100; // Max per_page value
   let page = 1;
 
@@ -54,18 +71,36 @@ async function _processAllPrFiles(octokit, owner, repo, prNumber, fileProcessor)
 }
 
 /**
- * Fetches all unique module versions (e.g., "rules_cc@1.2.3") that were modified in a PR.
+ * Fetches all unique module versions (keyed by "name@version" -> { moduleName, version })
+ * that were modified in a PR. Throws InvalidModulePathError if any file under modules/
+ * uses an invalid module name or version directory.
  */
 async function fetchAllModifiedModuleVersions(octokit, owner, repo, prNumber) {
   const fileProcessor = (file, accumulate) => {
+    const moduleMatch = file.filename.match(/^modules\/([^\/]+)\//);
+    if (!moduleMatch) {
+      return;
+    }
+    const moduleName = moduleMatch[1];
+    if (!MODULE_NAME_REGEX.test(moduleName)) {
+      throw new InvalidModulePathError(
+        `Invalid module name '${moduleName}' in path '${file.filename}'.`
+      );
+    }
     // Matches files like: modules/rules_cc/1.0.0/...
-    const match = file.filename.match(/^modules\/([^\/]+)\/([^\/]+)\//);
-    if (match) {
-      accumulate.add(`${match[1]}@${match[2]}`);
+    const versionMatch = file.filename.match(/^modules\/([^\/]+)\/([^\/]+)\//);
+    if (versionMatch) {
+      const version = versionMatch[2];
+      if (!MODULE_VERSION_REGEX.test(version)) {
+        throw new InvalidModulePathError(
+          `Invalid module version '${version}' in path '${file.filename}'.`
+        );
+      }
+      accumulate.set(`${moduleName}@${version}`, { moduleName, version });
     }
   };
 
-  return await _processAllPrFiles(octokit, owner, repo, prNumber, fileProcessor);
+  return await _processAllPrFiles(octokit, owner, repo, prNumber, fileProcessor, new Map());
 }
 
 /**
@@ -74,9 +109,15 @@ async function fetchAllModifiedModuleVersions(octokit, owner, repo, prNumber) {
 async function fetchAllModulesWithMetadataChange(octokit, owner, repo, prNumber) {
   const fileProcessor = (file, accumulate) => {
     // Matches files like: modules/rules_cc/metadata.json
-    const match = file.filename.match(/^modules\/([^\/]+)\/metadata\.json/);
+    const match = file.filename.match(/^modules\/([^\/]+)\/metadata\.json$/);
     if (match) {
-      accumulate.add(match[1]);
+      const moduleName = match[1];
+      if (!MODULE_NAME_REGEX.test(moduleName)) {
+        throw new InvalidModulePathError(
+          `Invalid module name '${moduleName}' in path '${file.filename}'.`
+        );
+      }
+      accumulate.add(moduleName);
     }
   };
 
@@ -485,14 +526,23 @@ async function reviewPR(octokit, owner, repo, prNumber) {
   }
 
   // Fetch modified modules
-  const modifiedModuleVersions = await fetchAllModifiedModuleVersions(octokit, owner, repo, prNumber);
+  let modifiedModuleVersions;
+  try {
+    modifiedModuleVersions = await fetchAllModifiedModuleVersions(octokit, owner, repo, prNumber);
+  } catch (error) {
+    if (error instanceof InvalidModulePathError) {
+      console.error(`Refusing to review PR #${prNumber}: ${error.message}`);
+      return { merged: false, message: `${error.message} Manual review by a BCR maintainer is required.` };
+    }
+    throw error;
+  }
   if (modifiedModuleVersions === null) {
     // This means the PR was updated while fetching files.
     console.log(`Aborting review for PR #${prNumber} because it was updated during file fetching.`);
     return { merged: false, message: 'This PR was updated during the review, please try again.' };
   }
 
-  const modifiedModules = new Set(Array.from(modifiedModuleVersions).map(module => module.split('@')[0]));
+  const modifiedModules = new Set(Array.from(modifiedModuleVersions.values()).map(({ moduleName }) => moduleName));
   console.log(`Modified modules: ${Array.from(modifiedModules).join(', ')}`);
   if (modifiedModules.size === 0) {
     console.log('No modules are modified in this PR');
@@ -500,7 +550,16 @@ async function reviewPR(octokit, owner, repo, prNumber) {
   }
 
   // Fetch modules with metadata changes
-  const allModulesWithMetadataChange = await fetchAllModulesWithMetadataChange(octokit, owner, repo, prNumber);
+  let allModulesWithMetadataChange;
+  try {
+    allModulesWithMetadataChange = await fetchAllModulesWithMetadataChange(octokit, owner, repo, prNumber);
+  } catch (error) {
+    if (error instanceof InvalidModulePathError) {
+      console.error(`Refusing to review PR #${prNumber}: ${error.message}`);
+      return { merged: false, message: `${error.message} Manual review by a BCR maintainer is required.` };
+    }
+    throw error;
+  }
   if (allModulesWithMetadataChange === null) {
     console.log(`Aborting review for PR #${prNumber} because it was updated during file fetching.`);
     return { merged: false, message: 'This PR was updated during the review, please try again.' };
@@ -702,13 +761,22 @@ async function runNotifier(octokit) {
   }
 
   // Fetch modified modules
-  const modifiedModuleVersions = await fetchAllModifiedModuleVersions(octokit, owner, repo, prNumber);
+  let modifiedModuleVersions;
+  try {
+    modifiedModuleVersions = await fetchAllModifiedModuleVersions(octokit, owner, repo, prNumber);
+  } catch (error) {
+    if (error instanceof InvalidModulePathError) {
+      console.error(`Aborting notifier for PR #${prNumber}: ${error.message}`);
+      return;
+    }
+    throw error;
+  }
   if (modifiedModuleVersions === null) {
     // This means the PR was updated while fetching files.
     console.log(`Aborting notifier for PR #${prNumber} because it was updated during file fetching.`);
     return;
   }
-  const modifiedModules = new Set(Array.from(modifiedModuleVersions).map(module => module.split('@')[0]));
+  const modifiedModules = new Set(Array.from(modifiedModuleVersions.values()).map(({ moduleName }) => moduleName));
   console.log(`Modified modules: ${Array.from(modifiedModules).join(', ')}`);
 
   // Figure out maintainers for each modified module
@@ -1037,8 +1105,27 @@ async function handleAbandonCommand(octokit) {
   const { owner, repo } = context.repo;
 
   // Fetch modified modules
-  const modifiedModuleVersions = await fetchAllModifiedModuleVersions(octokit, owner, repo, prNumber);
-  const modifiedModules = new Set(Array.from(modifiedModuleVersions).map(module => module.split('@')[0]));
+  let modifiedModuleVersions;
+  try {
+    modifiedModuleVersions = await fetchAllModifiedModuleVersions(octokit, owner, repo, prNumber);
+  } catch (error) {
+    if (error instanceof InvalidModulePathError) {
+      console.error(`Aborting abandon command for PR #${prNumber}: ${error.message}`);
+      await octokit.rest.reactions.createForIssueComment({
+        owner,
+        repo,
+        comment_id: payload.comment.id,
+        content: 'confused',
+      });
+      return;
+    }
+    throw error;
+  }
+  if (modifiedModuleVersions === null) {
+    console.log(`Aborting abandon command for PR #${prNumber} because it was updated during file fetching.`);
+    return;
+  }
+  const modifiedModules = new Set(Array.from(modifiedModuleVersions.values()).map(({ moduleName }) => moduleName));
   console.log(`Modified modules: ${Array.from(modifiedModules).join(', ')}`);
   if (modifiedModules.size === 0) {
     console.log('No modules are modified in this PR, cannot decide on maintainers.');
@@ -1123,20 +1210,29 @@ async function runDiffModule(octokit) {
   const { owner, repo } = context.repo;
 
   // Fetch modified modules
-  const modifiedModuleVersions = await fetchAllModifiedModuleVersions(octokit, owner, repo, prNumber);
+  let modifiedModuleVersions;
+  try {
+    modifiedModuleVersions = await fetchAllModifiedModuleVersions(octokit, owner, repo, prNumber);
+  } catch (error) {
+    if (error instanceof InvalidModulePathError) {
+      console.error(`Aborting module diff for PR #${prNumber}: ${error.message}`);
+      setFailed(error.message);
+      return;
+    }
+    throw error;
+  }
   if (modifiedModuleVersions === null) {
     // This means the PR was updated while fetching files.
     console.log(`Aborting module diff for PR #${prNumber} because it was updated during file fetching.`);
     return;
   }
-  console.log(`Modified modules: ${Array.from(modifiedModuleVersions).join(', ')}`);
+  console.log(`Modified modules: ${Array.from(modifiedModuleVersions.keys()).join(', ')}`);
 
   // Use group if more than one module are modified
   const groupStart = modifiedModuleVersions.size === 1 ? "" : "::group::";
   const groupEnd = modifiedModuleVersions.size === 1 ? "" : "::endgroup::";
 
-  for (const moduleVersion of modifiedModuleVersions) {
-    const [moduleName, versionName] = moduleVersion.split('@');
+  for (const { moduleName, version: versionName } of modifiedModuleVersions.values()) {
     try {
       const { data: metadataContent } = await octokit.rest.repos.getContent({
         owner,
