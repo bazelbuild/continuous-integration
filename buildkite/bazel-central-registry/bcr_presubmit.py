@@ -357,10 +357,23 @@ def run_test(repo_location, task_config_file, task, overwrite_bazel_version=None
 
 
 def validate_existing_modules_are_not_modified():
-    # Get all files that are Modified, Renamed, or Deleted.
+    # Get all files that are not newly added (Modified, Deleted, Type-changed, etc.).
+    # Disable rename detection so renamed files are reported as Deleted at their original path.
     bazelci.print_expanded_group("Checking if existing modules are not modified")
     output = subprocess.check_output(
-        ["git", "diff", "main...HEAD", "--diff-filter=MRD", "--name-only", "-z", "--pretty=format:"]
+        [
+            "git",
+            "diff",
+            "main...HEAD",
+            "--no-renames",
+            # Lowercase 'a' excludes Added (A) files, so git reports all changes to
+            # existing files including Modified (M), Deleted (D), and Type-changed (T,
+            # e.g. replacing a regular file with a symlink).
+            "--diff-filter=a",
+            "--name-only",
+            "-z",
+            "--pretty=format:",
+        ]
     )
 
     # Check if any of the source.json, MODULE.bazel, or patch files are changed for an existing module.
@@ -454,12 +467,40 @@ def file_exists_in_main_branch(file_path):
     return result.stdout.strip() != ""
 
 
+VALID_GIT_FILE_MODES = frozenset({"100644", "100755"})
+
+
+def validate_no_symlinks_in_modules():
+    bazelci.print_expanded_group("Checking that modules/ contains no symlinks")
+    output = subprocess.check_output(
+        ["git", "ls-tree", "-r", "-z", "HEAD", "--", "modules", ".gitmodules"]
+    ).decode("utf-8")
+    disallowed = []
+    for entry in output.split("\0"):
+        if not entry:
+            continue
+        metadata, path = entry.split("\t", 1)
+        mode = metadata.split(" ", 1)[0]
+        if path == ".gitmodules" or mode not in VALID_GIT_FILE_MODES:
+            disallowed.append(f"{path} (mode {mode})")
+    if disallowed:
+        error(
+            "Only regular files are allowed under modules/ (no symlinks or submodules):\n"
+            + "\n".join(disallowed)
+        )
+    else:
+        bazelci.eprint("No symlinks or submodules found under modules/.")
+
+
 def should_wait_bcr_maintainer_review(modules, pr_labels):
     """Validate the changes and decide whether the presubmit should wait for a BCR maintainer review.
     Returns False if all changes look good and the presubmit can proceed.
     Returns True if the changes should block follow up presubmit jobs until a BCR maintainer triggers them.
     Throws an error if the changes violate BCR policies or the BCR validations fail.
     """
+    # Reject symlinks under modules/ before inspecting module files.
+    validate_no_symlinks_in_modules()
+
     # If existing modules are changed, fail the presubmit.
     validate_existing_modules_are_not_modified()
 
@@ -585,6 +626,7 @@ def main(argv=None):
             bazelci.eprint("No target module versions detected in this branch!")
 
         pr_labels = get_labels_from_pr()
+        wait_bcr_maintainer_review = should_wait_bcr_maintainer_review(modules, pr_labels)
         low_priority = "low-ci-priority" in pr_labels
         pipeline_steps = []
         for module_name, module_version in modules:
@@ -597,7 +639,7 @@ def main(argv=None):
             if len(pipeline_steps) == previous_size:
                 error("No pipeline steps generated for %s@%s. Please check the configuration." % (module_name, module_version))
 
-        if should_wait_bcr_maintainer_review(modules, pr_labels):
+        if wait_bcr_maintainer_review:
             pipeline_steps.insert(0, {"block": "Wait on BCR maintainer review", "blocked_state": "running"})
 
         upload_jobs_to_pipeline(pipeline_steps)
