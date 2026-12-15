@@ -430,7 +430,7 @@ def main(argv=None):
     )
 
     try:
-        live_state, live_head_sha, _ = get_live_pr_state(repo, pr_number)
+        live_state, live_head_sha, live_labels = get_live_pr_state(repo, pr_number)
     except Exception as exc:  # pylint: disable=broad-except
         _fail_closed_on_error(
             repo, pr_number, head_sha, status_context, run_url, f"❌ Failed to read live PR state (`{exc}`)"
@@ -438,6 +438,32 @@ def main(argv=None):
         return 1
     if live_state != "open":
         _record_outcome(f"⏭️ PR #{pr_number} is no longer open (`state={live_state}`)", "SKIPPED", status_context, "")
+        return 0
+
+    bypass_label = str(context.get("bypass_label") or "").strip()
+    if bypass_label and bypass_label in live_labels:
+        if live_head_sha == head_sha:
+            set_commit_status(
+                repo,
+                head_sha,
+                state="success",
+                context=status_context,
+                description=f"Skipped scan: PR has '{bypass_label}' label",
+                target_url=run_url,
+            )
+            _record_outcome(
+                f"✅ PR #{pr_number} gained `{bypass_label}` label during scan (`{head_sha[:10]}`)",
+                "BYPASSED",
+                status_context,
+                "success",
+            )
+        else:
+            _record_outcome(
+                f"⏭️ PR #{pr_number} now has `{bypass_label}` label on a newer commit",
+                "SKIPPED",
+                status_context,
+                "",
+            )
         return 0
 
     if final_verdict == "SAFE":
@@ -457,7 +483,7 @@ def main(argv=None):
         comment_body = format_concern_comment(
             head_sha=head_sha,
             status_context=status_context,
-            bypass_label=str(context.get("bypass_label") or "").strip(),
+            bypass_label=bypass_label,
             summary=summary,
             findings=findings,
             guardrail_reasons=guardrail_reasons,

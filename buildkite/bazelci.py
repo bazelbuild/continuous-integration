@@ -3982,7 +3982,10 @@ def fetch_github_commit_status(repo_slug, commit_sha, github_token=""):
         if resp.status_code != 200:
             return "transient_error", f"GitHub API returned HTTP {resp.status_code}", ""
         try:
-            statuses = resp.json().get("statuses") or []
+            data = resp.json()
+            if not isinstance(data, dict):
+                return "transient_error", "Unexpected JSON payload from GitHub API", ""
+            statuses = data.get("statuses") or []
         except ValueError as ex:
             return "transient_error", f"Invalid JSON from GitHub API: {ex}", ""
 

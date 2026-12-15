@@ -294,6 +294,40 @@ class ApplyResultTest(unittest.TestCase):
             self.assertEqual(apply_result.main([]), 1)
         self.assertEqual(calls[-1][2]["state"], "error")
 
+        # If bypass label was added mid-scan, honor bypass instead of posting CONCERN/failure.
+        calls.clear()
+        self.output_file.unlink(missing_ok=True)
+        self._write_stdout(
+            {
+                "verdict": "CONCERN",
+                "confidence": "HIGH",
+                "summary": "Suspicious.",
+                "findings": [{"severity": "HIGH", "category": "OTHER", "path": "a.sh", "explanation": "bad"}],
+            }
+        )
+
+        def fake_labeled_mid_scan(method, endpoint, payload=None):
+            calls.append((method, endpoint, payload))
+            if method == "GET":
+                return _ok_proc(
+                    json.dumps(
+                        {
+                            "state": "open",
+                            "head": {"sha": self.head_sha},
+                            "labels": [{"name": "presubmit-auto-run"}],
+                        }
+                    )
+                )
+            return _ok_proc("{}")
+
+        with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
+            apply_result, "gh_api_request", side_effect=fake_labeled_mid_scan
+        ):
+            self.assertEqual(apply_result.main([]), 0)
+        self.assertEqual(self._read_outputs()["verdict"], "BYPASSED")
+        self.assertEqual(calls[-1][2]["state"], "success")
+        self.assertFalse(any("/comments" in c[1] for c in calls))
+
 
 if __name__ == "__main__":
     unittest.main()
