@@ -214,9 +214,9 @@ resource "buildkite_pipeline" "tulsi-bazel-darwin" {
   provider_settings = {
     trigger_mode                                  = "code"
     build_branches                                = true
-    build_pull_requests                           = true
+    build_pull_requests                           = false
     build_tags                                    = false
-    build_pull_request_forks                      = true
+    build_pull_request_forks                      = false
     build_pull_request_ready_for_review           = false
     build_pull_request_labels_changed             = false
     build_pull_request_base_branch_changed        = false
@@ -318,9 +318,9 @@ resource "buildkite_pipeline" "bazel-codelabs" {
   provider_settings = {
     trigger_mode                                  = "code"
     build_branches                                = false
-    build_pull_requests                           = true
+    build_pull_requests                           = false
     build_tags                                    = false
-    build_pull_request_forks                      = true
+    build_pull_request_forks                      = false
     build_pull_request_ready_for_review           = false
     build_pull_request_labels_changed             = false
     build_pull_request_base_branch_changed        = false
