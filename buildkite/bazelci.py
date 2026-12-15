@@ -828,10 +828,12 @@ PR_SECURITY_SCAN_CONTEXT = "bazelci/security-scan"
 PR_SECURITY_SCAN_TIMEOUT_SECONDS = 300
 PR_SECURITY_SCAN_POLL_INTERVAL_SECONDS = 10
 PR_SECURITY_SCAN_GITHUB_TOKEN_SECRET = "bazelci-github-readonly-token"
+PR_SECURITY_SCAN_MAX_PAGES = 10
 GITHUB_REPO_URL_RE = re.compile(
     r"^(?:https?://|git://|git@)github\.com[:/](?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$"
 )
 HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+NEXT_LINK_RE = re.compile(r'<(?P<url>[^>]+)>;\s*rel="next"')
 
 KYTHE_DIR = "/usr/local/kythe"
 
@@ -3963,28 +3965,36 @@ def fetch_github_commit_status(repo_slug, commit_sha, github_token=""):
     if github_token:
         headers["Authorization"] = f"Bearer {github_token}"
 
-    url = f"https://api.github.com/repos/{repo_slug}/commits/{commit_sha}/status?per_page=100"
-    try:
-        resp = requests.get(url, headers=headers, timeout=15)
-    except requests.RequestException as ex:
-        return "transient_error", f"GitHub API request failed: {ex}", ""
-    if resp.status_code == 404:
-        return "not_found", f"Commit {commit_sha[:10]} not found on {repo_slug}", ""
-    if resp.status_code != 200:
-        return "transient_error", f"GitHub API returned HTTP {resp.status_code}", ""
-    try:
-        statuses = resp.json().get("statuses") or []
-    except ValueError as ex:
-        return "transient_error", f"Invalid JSON from GitHub API: {ex}", ""
+    next_url = f"https://api.github.com/repos/{repo_slug}/commits/{commit_sha}/status?per_page=100"
+    for _ in range(PR_SECURITY_SCAN_MAX_PAGES):
+        if not next_url.startswith("https://api.github.com/"):
+            return "transient_error", "Unexpected GitHub pagination URL", ""
+        try:
+            resp = requests.get(next_url, headers=headers, timeout=15)
+        except requests.RequestException as ex:
+            return "transient_error", f"GitHub API request failed: {ex}", ""
+        if resp.status_code == 404:
+            return "not_found", f"Commit {commit_sha[:10]} not found on {repo_slug}", ""
+        if resp.status_code != 200:
+            return "transient_error", f"GitHub API returned HTTP {resp.status_code}", ""
+        try:
+            statuses = resp.json().get("statuses") or []
+        except ValueError as ex:
+            return "transient_error", f"Invalid JSON from GitHub API: {ex}", ""
 
-    for entry in statuses:
-        if isinstance(entry, dict) and entry.get("context") == PR_SECURITY_SCAN_CONTEXT:
-            state = str(entry.get("state") or "").strip().lower()
-            desc = str(entry.get("description") or "").strip()
-            target_url = str(entry.get("target_url") or "").strip()
-            if state in ("success", "failure", "error", "pending"):
-                return state, desc, target_url
-            return "error", f"Unrecognized commit status state {state!r}", target_url
+        for entry in statuses:
+            if isinstance(entry, dict) and entry.get("context") == PR_SECURITY_SCAN_CONTEXT:
+                state = str(entry.get("state") or "").strip().lower()
+                desc = str(entry.get("description") or "").strip()
+                target_url = str(entry.get("target_url") or "").strip()
+                if state in ("success", "failure", "error", "pending"):
+                    return state, desc, target_url
+                return "error", f"Unrecognized commit status state {state!r}", target_url
+
+        link_match = NEXT_LINK_RE.search(resp.headers.get("Link") or "")
+        if not link_match:
+            break
+        next_url = link_match.group("url")
     return "missing", f"Status context '{PR_SECURITY_SCAN_CONTEXT}' not yet reported", ""
 
 

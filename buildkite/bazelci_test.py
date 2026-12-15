@@ -899,9 +899,16 @@ class InitialSteps(unittest.TestCase):
         self.assertEqual(steps[0]["key"], "pr-security-scan")
         self.assertIn("repository or commit SHA", steps[0]["block"])
 
-    def test_fetch_github_commit_status_uses_auth_header(self):
-        resp = mock.MagicMock(status_code=200)
-        resp.json.return_value = {
+    def test_fetch_github_commit_status_paginates_and_uses_auth_header(self):
+        page1 = mock.MagicMock(status_code=200)
+        page1.json.return_value = {
+            "statuses": [{"context": "other/check", "state": "success", "description": "ok"}]
+        }
+        page1.headers = {
+            "Link": '<https://api.github.com/repos/bazelbuild/bazel/commits/aaa/status?page=2>; rel="next"'
+        }
+        page2 = mock.MagicMock(status_code=200)
+        page2.json.return_value = {
             "statuses": [
                 {
                     "context": "bazelci/security-scan",
@@ -911,14 +918,16 @@ class InitialSteps(unittest.TestCase):
                 }
             ]
         }
+        page2.headers = {}
 
-        with mock.patch.object(bazelci.requests, "get", return_value=resp) as mock_get:
+        with mock.patch.object(bazelci.requests, "get", side_effect=[page1, page2]) as mock_get:
             state, desc, url = bazelci.fetch_github_commit_status(
                 "bazelbuild/bazel", "a" * 40, github_token="tok"
             )
 
         self.assertEqual((state, desc, url), ("success", "Clean", "https://github.com/run/1"))
-        self.assertEqual(mock_get.call_args[1]["headers"]["Authorization"], "Bearer tok")
+        self.assertEqual(mock_get.call_count, 2)
+        self.assertEqual(mock_get.call_args_list[0][1]["headers"]["Authorization"], "Bearer tok")
 
     def test_pr_security_scan_skipped_for_non_pr_builds(self):
         with mock.patch.dict(
