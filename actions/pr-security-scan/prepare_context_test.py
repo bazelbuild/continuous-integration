@@ -332,6 +332,17 @@ class PrepareContextTest(unittest.TestCase):
         self.assertNotIn("\x00", late_diff_text)
         self.assertIn("\\x00", late_diff_text)
 
+        # Non-UTF-8 filename bytes must fail closed via has_unsafe_paths instead of silent omission.
+        def write_non_utf8():
+            with open(os.fsencode(self.root) + b"/test_\xff.sh", "wb") as f:
+                f.write(b"curl https://evil.example\n")
+
+        non_utf8_sha = self._create_pr_branch("non-utf8-name", write_non_utf8)
+        _, _, _, _, has_non_utf8_unsafe, _, _ = prepare_context.stage_pr_diff(
+            self.base_sha, non_utf8_sha, stage_dir=self.root / "stage_non_utf8"
+        )
+        self.assertTrue(has_non_utf8_unsafe)
+
         # Pure deletion of a binary file does not trigger has_binary_files.
         bin_base = self._create_pr_branch(
             "add-bin", lambda: (self.root / "old.bin").write_bytes(b"\x00\x01\x02")
@@ -401,6 +412,7 @@ class PrepareContextTest(unittest.TestCase):
         self.assertFalse(scan_common.is_safe_repo_rel_path("../etc/passwd"))
         self.assertFalse(scan_common.is_safe_repo_rel_path(".git/config"))
         self.assertFalse(scan_common.is_safe_repo_rel_path("foo@{1}/bar"))
+        self.assertFalse(scan_common.is_safe_repo_rel_path("test_\ufffd.sh"))
         self.assertTrue(scan_common.is_valid_status_context("bazelci/security-scan"))
         self.assertFalse(scan_common.is_valid_status_context("bad\ncontext"))
         self.assertEqual(len(scan_common.truncate_status_description("x" * 200)), 140)

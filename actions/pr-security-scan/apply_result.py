@@ -36,7 +36,6 @@ from scan_common import (
 ALLOWED_VERDICTS = frozenset({"SAFE", "CONCERN"})
 ALLOWED_CONFIDENCES = frozenset({"HIGH", "MEDIUM", "LOW"})
 ALLOWED_SEVERITIES = frozenset({"CRITICAL", "HIGH", "MEDIUM", "LOW"})
-BLOCKING_SEVERITIES = frozenset({"CRITICAL", "HIGH"})
 ALLOWED_CLI_STATUSES = frozenset({"SUCCESS", "OK"})
 SEVERITY_RANK = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
 SEVERITY_EMOJI = {"CRITICAL": "🔴", "HIGH": "🟠", "MEDIUM": "🟡", "LOW": "🔵"}
@@ -96,6 +95,18 @@ def sanitize_markdown(text, *, max_len=0):
     return cleaned
 
 
+def _validate_scan_data(data):
+    if not isinstance(data, dict):
+        raise ValueError("Scan result is not a JSON object")
+    for field in ("verdict", "confidence", "summary"):
+        if not isinstance(data.get(field), str):
+            raise ValueError(f"Scan result missing or non-string {field!r} field")
+    findings = data.get("findings")
+    if not isinstance(findings, list) or not all(isinstance(item, dict) for item in findings):
+        raise ValueError("Scan result 'findings' must be a JSON array of objects")
+    return data
+
+
 def load_gemini_output():
     """Loads `(scan_data_dict, envelope_dict)` from `gemini-artifacts/stdout.log`."""
     raw = pathlib.Path("gemini-artifacts/stdout.log").read_text(encoding="utf-8", errors="replace").strip()
@@ -109,15 +120,13 @@ def load_gemini_output():
     if cli_status and cli_status not in ALLOWED_CLI_STATUSES:
         raise ValueError(f"Antigravity CLI reported non-success status {cli_status!r}")
 
-    structured = envelope.get("structured_output")
-    if isinstance(structured, dict):
-        return structured, envelope
+    if "structured_output" in envelope and envelope["structured_output"] is not None:
+        return _validate_scan_data(envelope["structured_output"]), envelope
 
     response = envelope.get("response")
     if isinstance(response, str) and response.strip():
         parsed = json.loads(response.strip(), strict=False)
-        if isinstance(parsed, dict) and "verdict" in parsed:
-            return parsed, envelope
+        return _validate_scan_data(parsed), envelope
     raise ValueError("Antigravity CLI output did not contain structured_output JSON")
 
 
@@ -193,8 +202,8 @@ def evaluate_guardrails(context, raw_verdict, confidence, findings, *, envelope=
         reasons.append(f"unrecognized verdict `{sanitize_untrusted_str(raw_verdict, 40)}`")
     if confidence == "LOW" or confidence not in ALLOWED_CONFIDENCES:
         reasons.append(f"model confidence was `{sanitize_untrusted_str(confidence or 'UNKNOWN', 40)}`")
-    if raw_verdict == "SAFE" and any(f["severity"] in BLOCKING_SEVERITIES for f in findings):
-        reasons.append("CRITICAL or HIGH severity finding(s) were reported")
+    if raw_verdict == "SAFE" and findings:
+        reasons.append("model returned SAFE despite reporting security finding(s)")
 
     if raw_verdict != "SAFE" or reasons:
         return "CONCERN", reasons

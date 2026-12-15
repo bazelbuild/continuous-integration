@@ -65,7 +65,7 @@ def is_safe_repo_rel_path(path):
     """Returns True if path is a safe, normalized repository-relative file path."""
     if not isinstance(path, str) or not path or len(path) > 1024:
         return False
-    if "\\" in path or "`" in path or "@{" in path:
+    if "\\" in path or "`" in path or "@{" in path or "\ufffd" in path:
         return False
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in path):
         return False

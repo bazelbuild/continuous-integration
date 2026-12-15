@@ -179,7 +179,7 @@ class ApplyResultTest(unittest.TestCase):
         self.assertEqual(norm[0]["severity"], "CRITICAL")
         self.assertEqual(norm[0]["explanation"], "(no explanation provided)")
 
-        # Guardrails override SAFE on denied_actions / truncation / binary / submodule / LOW confidence / HIGH finding.
+        # Guardrails override SAFE on denied_actions / truncation / binary / submodule / LOW confidence / any finding.
         verdict, reasons = apply_result.evaluate_guardrails(
             {
                 "has_unsafe_paths": True,
@@ -190,7 +190,7 @@ class ApplyResultTest(unittest.TestCase):
             },
             "SAFE",
             "LOW",
-            [{"severity": "HIGH", "category": "OTHER", "path": "x", "line": 0, "explanation": "y"}],
+            [{"severity": "LOW", "category": "OTHER", "path": "x", "line": 0, "explanation": "y"}],
             envelope={"denied_actions": ["command(ls)"]},
         )
         self.assertEqual(verdict, "CONCERN")
@@ -221,6 +221,20 @@ class ApplyResultTest(unittest.TestCase):
         ):
             self.assertEqual(apply_result.main(), 1)
         self.assertEqual(calls[-1][2]["state"], "error")
+
+        # Malformed scan results (non-list findings or missing required fields) fail closed to `error`.
+        for malformed in (
+            {"verdict": "SAFE", "confidence": "HIGH", "summary": "ok", "findings": {"severity": "HIGH"}},
+            {"verdict": "SAFE", "confidence": "HIGH", "summary": "ok"},
+            {"verdict": "SAFE", "confidence": "HIGH", "findings": []},
+        ):
+            calls.clear()
+            self._write_stdout(malformed)
+            with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
+                scan_common, "gh_api_request", side_effect=fake_req
+            ):
+                self.assertEqual(apply_result.main(), 1)
+            self.assertEqual(calls[-1][2]["state"], "error")
 
         # Transient error reading live PR state fails closed to `error` instead of leaving `pending`.
         calls.clear()
