@@ -64,7 +64,7 @@ Enable commit-status gating per pipeline via Buildkite Terraform `envs`:
 
 ```hcl
 envs = {
-  REQUIRE_PR_SECURITY_SCAN = "true"
+  BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
 }
 ```
 

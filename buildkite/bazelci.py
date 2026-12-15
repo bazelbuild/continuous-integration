@@ -1572,7 +1572,7 @@ PROTECTED_ENV_VAR_PREFIXES = ("BUILDKITE_",)
 # BAZELCI_GITHUB_REF selects the ref used to fetch the CI scripts.
 PROTECTED_ENV_VARS = (
     "BAZELCI_GITHUB_REF",
-    "REQUIRE_PR_SECURITY_SCAN",
+    "BAZELCI_REQUIRE_PR_SECURITY_SCAN",
 )
 
 
@@ -3906,7 +3906,7 @@ def print_project_pipeline(
 
 
 def require_pr_security_scan():
-    return is_trueish(os.environ.get("REQUIRE_PR_SECURITY_SCAN"))
+    return is_trueish(os.environ.get("BAZELCI_REQUIRE_PR_SECURITY_SCAN"))
 
 
 def parse_github_repo_slug(repo_url):

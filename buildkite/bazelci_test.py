@@ -789,7 +789,7 @@ class InitialSteps(unittest.TestCase):
                 "BUILDKITE_REPO": "https://github.com/bazelbuild/bazel.git",
                 "BUILDKITE_COMMIT": sha,
                 "BUILDKITE_PULL_REQUEST_LABELS": "",
-                "REQUIRE_PR_SECURITY_SCAN": "true",
+                "BAZELCI_REQUIRE_PR_SECURITY_SCAN": "true",
             },
         ), mock.patch.object(
             bazelci, "get_pr_security_scan_github_token", return_value=""
@@ -813,7 +813,7 @@ class InitialSteps(unittest.TestCase):
                 "BUILDKITE_REPO": "https://github.com/bazelbuild/bazel.git",
                 "BUILDKITE_COMMIT": sha,
                 "BUILDKITE_PULL_REQUEST_LABELS": "presubmit-auto-run",
-                "REQUIRE_PR_SECURITY_SCAN": "true",
+                "BAZELCI_REQUIRE_PR_SECURITY_SCAN": "true",
             },
         ), mock.patch.object(
             bazelci, "get_pr_security_scan_github_token", return_value=""
@@ -863,7 +863,7 @@ class InitialSteps(unittest.TestCase):
                 "BUILDKITE_REPO": "https://github.com/bazelbuild/bazel.git",
                 "BUILDKITE_COMMIT": sha,
                 "BUILDKITE_PULL_REQUEST_LABELS": "",
-                "REQUIRE_PR_SECURITY_SCAN": "true",
+                "BAZELCI_REQUIRE_PR_SECURITY_SCAN": "true",
             },
         ), mock.patch.object(
             bazelci, "PR_SECURITY_SCAN_TIMEOUT_SECONDS", 0
@@ -890,7 +890,7 @@ class InitialSteps(unittest.TestCase):
                 "BUILDKITE_REPO": "https://bazel.googlesource.com/bazel.git",
                 "BUILDKITE_COMMIT": "e" * 40,
                 "BUILDKITE_PULL_REQUEST_LABELS": "",
-                "REQUIRE_PR_SECURITY_SCAN": "true",
+                "BAZELCI_REQUIRE_PR_SECURITY_SCAN": "true",
             },
         ), mock.patch.object(bazelci, "get_modified_files", return_value=["src/Foo.java"]):
             steps = bazelci.create_initial_steps()
@@ -929,7 +929,7 @@ class InitialSteps(unittest.TestCase):
                 "BUILDKITE_PULL_REQUEST": "false",
                 "BUILDKITE_PULL_REQUEST_REPO": "",
                 "BUILDKITE_PULL_REQUEST_LABELS": "",
-                "REQUIRE_PR_SECURITY_SCAN": "true",
+                "BAZELCI_REQUIRE_PR_SECURITY_SCAN": "true",
             },
         ), mock.patch.object(
             bazelci, "create_pr_security_scan_block_step"
@@ -953,7 +953,7 @@ class InitialSteps(unittest.TestCase):
                 "BUILDKITE_REPO": "https://github.com/bazelbuild/bazel.git",
                 "BUILDKITE_COMMIT": sha,
                 "BUILDKITE_PULL_REQUEST_LABELS": "",
-                "REQUIRE_PR_SECURITY_SCAN": "true",
+                "BAZELCI_REQUIRE_PR_SECURITY_SCAN": "true",
             },
         ), mock.patch.object(
             bazelci, "get_pr_security_scan_github_token", return_value=""
