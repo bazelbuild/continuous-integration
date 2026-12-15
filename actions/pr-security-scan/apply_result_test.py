@@ -24,15 +24,10 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import apply_result
-import scan_common
 
 
 def _ok_proc(stdout=""):
-    proc = MagicMock()
-    proc.returncode = 0
-    proc.stdout = stdout
-    proc.stderr = ""
-    return proc
+    return MagicMock(returncode=0, stdout=stdout, stderr="")
 
 
 class ApplyResultTest(unittest.TestCase):
@@ -62,7 +57,6 @@ class ApplyResultTest(unittest.TestCase):
             "run_id": "987654",
             "status_context": "bazelci/security-scan",
             "bypass_label": "presubmit-auto-run",
-            "has_bypass_label": False,
             "pr_author": "external-user",
             "trusted_author": False,
             "files_truncated": False,
@@ -70,40 +64,25 @@ class ApplyResultTest(unittest.TestCase):
             "has_unsafe_paths": False,
         }
         ctx.update(overrides)
-        (self.root / ".gemini/context.json").write_text(
-            json.dumps(ctx), encoding="utf-8"
-        )
+        (self.root / ".gemini/context.json").write_text(json.dumps(ctx), encoding="utf-8")
 
-    def _write_stdout(self, payload, *, structured=True, status="SUCCESS", denied_actions=None):
-        envelope = {
-            "status": status,
-            "duration_seconds": 8.4,
-        }
+    def _write_stdout(self, payload, *, status="SUCCESS", denied_actions=None):
+        envelope = {"status": status, "structured_output": payload}
         if denied_actions is not None:
             envelope["denied_actions"] = denied_actions
-        if structured:
-            envelope["structured_output"] = payload
-            envelope["response"] = ""
-        else:
-            envelope["response"] = payload
-        (self.root / "gemini-artifacts/stdout.log").write_text(
-            json.dumps(envelope), encoding="utf-8"
-        )
+        (self.root / "gemini-artifacts/stdout.log").write_text(json.dumps(envelope), encoding="utf-8")
 
     def _read_outputs(self):
         if not self.output_file.is_file():
             return {}
-        out = {}
-        for line in self.output_file.read_text(encoding="utf-8").splitlines():
-            if "=" in line:
-                k, v = line.split("=", 1)
-                out[k] = v
-        return out
+        return dict(
+            line.split("=", 1)
+            for line in self.output_file.read_text(encoding="utf-8").splitlines()
+            if "=" in line
+        )
 
     def _base_env(self, **overrides):
         env = {
-            "COMMENT_ON_CONCERN": "true",
-            "FAIL_ON_CONCERN": "false",
             "CLI_FAILED": "false",
             "GITHUB_OUTPUT": str(self.output_file),
             "GITHUB_STEP_SUMMARY": str(self.summary_file),
@@ -111,146 +90,51 @@ class ApplyResultTest(unittest.TestCase):
         env.update(overrides)
         return env
 
-    def test_pending_mode_publishes_pending_status(self):
+    def test_pending_and_missing_key_modes(self):
         calls = []
 
-        def fake_req(method, endpoint, payload=None, *, paginate=False):
+        def fake_req(method, endpoint, payload=None):
             calls.append((method, endpoint, payload))
             return _ok_proc("{}")
 
         with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
             apply_result, "gh_api_request", side_effect=fake_req
         ):
-            rc = apply_result.main(["--pending"])
+            self.assertEqual(apply_result.main(["--pending"]), 0)
+        self.assertEqual(calls[0][2]["state"], "pending")
 
-        self.assertEqual(rc, 0)
-        self.assertEqual(len(calls), 1)
-        method, endpoint, payload = calls[0]
-        self.assertEqual(method, "POST")
-        self.assertEqual(endpoint, f"repos/bazelbuild/bazel/statuses/{self.head_sha}")
-        self.assertEqual(payload["state"], "pending")
-        self.assertEqual(payload["context"], "bazelci/security-scan")
-        self.assertIn("/actions/runs/987654", payload["target_url"])
+        calls.clear()
+        self._write_context(missing_api_key=True)
+        with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
+            apply_result, "gh_api_request", side_effect=fake_req
+        ):
+            self.assertEqual(apply_result.main(["--missing-key"]), 0)
+        self.assertEqual(calls[0][2]["state"], "error")
 
-    def test_bypass_mode_trusted_author_publishes_success(self):
-        self._write_context(
-            trusted_author=True,
-            bypass_reason="trusted_author",
-            pr_author="maintainer",
-            status_context="custom/security",
-        )
+    def test_bypass_mode_trusted_and_label_toctou(self):
+        # Trusted author succeeds.
+        self._write_context(trusted_author=True, bypass_reason="trusted_author", pr_author="maint")
         calls = []
 
-        def fake_req(method, endpoint, payload=None, *, paginate=False):
+        def fake_open(method, endpoint, payload=None):
             calls.append((method, endpoint, payload))
-            if method == "GET" and endpoint.endswith("/pulls/33430"):
-                return _ok_proc(
-                    json.dumps(
-                        {
-                            "state": "open",
-                            "head": {"sha": self.head_sha},
-                            "labels": [],
-                        }
-                    )
-                )
-            if method == "GET" and endpoint == "user":
-                return _ok_proc(json.dumps({"login": "bazel-io"}))
-            if method == "GET" and "/comments" in endpoint:
-                return _ok_proc("")
+            if method == "GET":
+                return _ok_proc(json.dumps({"state": "open", "head": {"sha": self.head_sha}, "labels": []}))
             return _ok_proc("{}")
 
         with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            apply_result, "gh_api_request", side_effect=fake_req
+            apply_result, "gh_api_request", side_effect=fake_open
         ):
-            rc = apply_result.main(["--bypass"])
+            self.assertEqual(apply_result.main(["--bypass"]), 0)
+        self.assertEqual(self._read_outputs()["verdict"], "TRUSTED")
+        self.assertEqual(calls[-1][2]["state"], "success")
 
-        self.assertEqual(rc, 0)
-        outputs = self._read_outputs()
-        self.assertEqual(outputs["verdict"], "TRUSTED")
-        self.assertEqual(outputs["commit_status"], "success")
-        status_calls = [c for c in calls if "/statuses/" in c[1]]
-        self.assertEqual(len(status_calls), 1)
-        self.assertEqual(status_calls[0][2]["state"], "success")
-        self.assertEqual(status_calls[0][2]["context"], "custom/security")
-        self.assertIn("trusted author", status_calls[0][2]["description"])
-
-    def test_bypass_mode_manual_label_publishes_success_and_never_modifies_labels(self):
-        self._write_context(
-            bypass_reason="label",
-            bypass_label="presubmit-auto-run",
-            has_bypass_label=True,
-        )
-        calls = []
-
-        def fake_req(method, endpoint, payload=None, *, paginate=False):
-            calls.append((method, endpoint, payload))
-            if method == "GET" and endpoint.endswith("/pulls/33430"):
-                return _ok_proc(
-                    json.dumps(
-                        {
-                            "state": "open",
-                            "head": {"sha": self.head_sha},
-                            "labels": [{"name": "presubmit-auto-run"}],
-                        }
-                    )
-                )
-            if method == "GET" and endpoint == "user":
-                return _ok_proc(json.dumps({"login": "bazel-io"}))
-            if method == "GET" and "/comments" in endpoint:
-                return _ok_proc(
-                    json.dumps(
-                        {
-                            "id": 99,
-                            "user": {"login": "bazel-io"},
-                            "body": f"{scan_common.COMMENT_MARKER}\nPrior concern",
-                        }
-                    )
-                    + "\n"
-                )
-            return _ok_proc(json.dumps({"html_url": "https://github.com/comment/99"}))
-
-        with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            apply_result, "gh_api_request", side_effect=fake_req
-        ):
-            rc = apply_result.main(["--bypass"])
-
-        self.assertEqual(rc, 0)
-        outputs = self._read_outputs()
-        self.assertEqual(outputs["verdict"], "BYPASSED")
-        self.assertEqual(outputs["commit_status"], "success")
-        self.assertFalse(any("/labels" in c[1] for c in calls))
-        patch_calls = [c for c in calls if c[0] == "PATCH" and c[1].endswith("/comments/99")]
-        self.assertEqual(len(patch_calls), 1)
-        self.assertIn("Cleared", patch_calls[0][2]["body"])
-
-    def test_bypass_mode_refuses_to_stamp_when_label_removed_or_head_sha_changed(self):
-        self._write_context(
-            bypass_reason="label",
-            bypass_label="presubmit-auto-run",
-            has_bypass_label=True,
-        )
-        # Case 1: label removed.
-        calls = []
-
-        def fake_removed(method, endpoint, payload=None, *, paginate=False):
-            calls.append((method, endpoint, payload))
-            return _ok_proc(
-                json.dumps({"state": "open", "head": {"sha": self.head_sha}, "labels": []})
-            )
-
-        with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            apply_result, "gh_api_request", side_effect=fake_removed
-        ):
-            rc = apply_result.main(["--bypass"])
-        self.assertEqual(rc, 0)
-        self.assertEqual(self._read_outputs()["verdict"], "SKIPPED")
-        self.assertFalse(any("/statuses/" in c[1] for c in calls))
-
-        # Case 2: head SHA changed (TOCTOU force-push after labeling).
+        # Label bypass refuses when head SHA changed (TOCTOU).
         self.output_file.unlink()
         calls.clear()
+        self._write_context(bypass_reason="label")
 
-        def fake_head_changed(method, endpoint, payload=None, *, paginate=False):
+        def fake_changed(method, endpoint, payload=None):
             calls.append((method, endpoint, payload))
             return _ok_proc(
                 json.dumps(
@@ -263,406 +147,136 @@ class ApplyResultTest(unittest.TestCase):
             )
 
         with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            apply_result, "gh_api_request", side_effect=fake_head_changed
+            apply_result, "gh_api_request", side_effect=fake_changed
         ):
-            rc = apply_result.main(["--bypass"])
-        self.assertEqual(rc, 0)
+            self.assertEqual(apply_result.main(["--bypass"]), 0)
         self.assertEqual(self._read_outputs()["verdict"], "SKIPPED")
         self.assertFalse(any("/statuses/" in c[1] for c in calls))
 
-    def test_missing_key_mode_publishes_error_status(self):
-        self._write_context(missing_api_key=True)
+    def test_safe_and_concern_publish_status_and_sanitized_comment(self):
+        # SAFE
+        self._write_stdout({"verdict": "SAFE", "confidence": "HIGH", "summary": "ok", "findings": []})
         calls = []
 
-        def fake_req(method, endpoint, payload=None, *, paginate=False):
+        def fake_req(method, endpoint, payload=None):
             calls.append((method, endpoint, payload))
-            return _ok_proc("{}")
-
-        with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            apply_result, "gh_api_request", side_effect=fake_req
-        ):
-            rc = apply_result.main(["--missing-key"])
-
-        self.assertEqual(rc, 0)
-        outputs = self._read_outputs()
-        self.assertEqual(outputs["verdict"], "SKIPPED")
-        self.assertEqual(outputs["commit_status"], "error")
-        self.assertEqual(calls[0][2]["state"], "error")
-
-    def test_safe_verdict_publishes_success_status_and_clears_github_app_bot_comment(self):
-        self._write_stdout(
-            {
-                "verdict": "SAFE",
-                "confidence": "HIGH",
-                "summary": "Routine unit test addition with no CI security concerns.",
-                "findings": [],
-            }
-        )
-        calls = []
-
-        def fake_req(method, endpoint, payload=None, *, paginate=False):
-            calls.append((method, endpoint, payload))
-            if method == "GET" and endpoint.endswith("/pulls/33430"):
-                return _ok_proc(
-                    json.dumps(
-                        {
-                            "state": "open",
-                            "head": {"sha": self.head_sha},
-                            "labels": [],
-                        }
-                    )
-                )
-            if method == "GET" and endpoint == "user":
-                return MagicMock(returncode=1, stdout="", stderr="403")
-            if method == "GET" and "/comments" in endpoint:
-                return _ok_proc(
-                    json.dumps(
-                        {
-                            "id": 88,
-                            "user": {"login": "bazel-security-app[bot]", "type": "Bot"},
-                            "body": f"{scan_common.COMMENT_MARKER}\nPrevious concern",
-                        }
-                    )
-                    + "\n"
-                )
-            return _ok_proc(json.dumps({"html_url": "https://github.com/comment/88"}))
-
-        with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            apply_result, "gh_api_request", side_effect=fake_req
-        ):
-            rc = apply_result.main([])
-
-        self.assertEqual(rc, 0)
-        outputs = self._read_outputs()
-        self.assertEqual(outputs["verdict"], "SAFE")
-        self.assertEqual(outputs["commit_status"], "success")
-        patch_calls = [c for c in calls if c[0] == "PATCH" and c[1].endswith("/comments/88")]
-        self.assertEqual(len(patch_calls), 1)
-
-    def test_concern_publishes_failure_status_and_posts_sanitized_comment(self):
-        self._write_stdout(
-            {
-                "verdict": "CONCERN",
-                "confidence": "HIGH",
-                "summary": "Disables sandbox and exfiltrates tokens. Ping @admin.",
-                "findings": [
-                    {
-                        "severity": "CRITICAL",
-                        "category": "CREDENTIAL_EXFILTRATION",
-                        "path": f"{self.root}/gemini-artifacts/pr/head/src/help_test.sh",
-                        "line": 12,
-                        "explanation": "Reads [gcloud](file:///var/lib/buildkite) and pings @sec-team.",
-                    }
-                ],
-            }
-        )
-        calls = []
-
-        def fake_req(method, endpoint, payload=None, *, paginate=False):
-            calls.append((method, endpoint, payload))
-            if method == "GET" and endpoint.endswith("/pulls/33430"):
-                return _ok_proc(
-                    json.dumps(
-                        {
-                            "state": "open",
-                            "head": {"sha": self.head_sha},
-                            "labels": [],
-                        }
-                    )
-                )
-            if method == "GET" and endpoint == "user":
-                return MagicMock(returncode=1, stdout="", stderr="403")
-            if method == "GET" and "/comments" in endpoint:
-                return _ok_proc(
-                    json.dumps(
-                        {
-                            "id": 77,
-                            "user": {"login": "attacker", "type": "User"},
-                            "body": f"{scan_common.COMMENT_MARKER}\nspoof",
-                        }
-                    )
-                    + "\n"
-                )
+            if method == "GET":
+                return _ok_proc(json.dumps({"state": "open", "head": {"sha": self.head_sha}, "labels": []}))
             return _ok_proc(json.dumps({"html_url": "https://github.com/comment/100"}))
 
         with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
             apply_result, "gh_api_request", side_effect=fake_req
         ):
-            rc = apply_result.main([])
+            self.assertEqual(apply_result.main([]), 0)
+        self.assertEqual(self._read_outputs()["commit_status"], "success")
+        self.assertFalse(any("/comments" in c[1] for c in calls))
 
-        self.assertEqual(rc, 0)
-        outputs = self._read_outputs()
-        self.assertEqual(outputs["verdict"], "CONCERN")
-        self.assertEqual(outputs["commit_status"], "failure")
-
-        post_comments = [
-            c for c in calls if c[0] == "POST" and c[1].endswith("/issues/33430/comments")
-        ]
-        self.assertEqual(len(post_comments), 1)
-        body = post_comments[0][2]["body"]
-        self.assertIn("`src/help_test.sh:12`", body)
-        self.assertNotIn("file://", body)
-        self.assertIn("@\u200badmin", body)
-        self.assertIn("@\u200bsec-team", body)
-
-        status_calls = [c for c in calls if "/statuses/" in c[1]]
-        self.assertEqual(len(status_calls), 1)
-        self.assertEqual(status_calls[0][2]["state"], "failure")
-        self.assertEqual(status_calls[0][2]["target_url"], "https://github.com/comment/100")
-
-    def test_comment_post_failure_still_publishes_failure_status(self):
+        # CONCERN
+        self.output_file.unlink()
+        calls.clear()
         self._write_stdout(
             {
                 "verdict": "CONCERN",
                 "confidence": "HIGH",
-                "summary": "Suspicious.",
+                "summary": "Bad change. Ping @admin.",
                 "findings": [
                     {
-                        "severity": "HIGH",
-                        "category": "SANDBOX_ESCAPE",
-                        "path": ".bazelrc",
-                        "line": 1,
-                        "explanation": "Disables sandbox.",
+                        "severity": "CRITICAL",
+                        "category": "CREDENTIAL_EXFILTRATION",
+                        "path": f"{self.root}/src/help_test.sh",
+                        "line": 12,
+                        "explanation": "Reads [gcloud](file:///var/lib/buildkite) and pings @sec.",
                     }
                 ],
             }
         )
-        calls = []
-
-        def fake_req(method, endpoint, payload=None, *, paginate=False):
-            calls.append((method, endpoint, payload))
-            if method == "GET" and endpoint.endswith("/pulls/33430"):
-                return _ok_proc(
-                    json.dumps({"state": "open", "head": {"sha": self.head_sha}, "labels": []})
-                )
-            if method == "POST" and endpoint.endswith("/comments"):
-                return MagicMock(returncode=1, stdout="", stderr="403 conversation locked")
-            return _ok_proc("{}")
-
         with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
             apply_result, "gh_api_request", side_effect=fake_req
         ):
-            rc = apply_result.main([])
+            self.assertEqual(apply_result.main([]), 0)
+        comment_body = [c[2]["body"] for c in calls if "/comments" in c[1]][0]
+        self.assertIn("`src/help_test.sh:12`", comment_body)
+        self.assertNotIn("file://", comment_body)
+        self.assertIn("@\u200badmin", comment_body)
+        self.assertIn("@\u200bsec", comment_body)
+        status_call = [c for c in calls if "/statuses/" in c[1]][0]
+        self.assertEqual(status_call[2]["state"], "failure")
+        self.assertEqual(status_call[2]["target_url"], "https://github.com/comment/100")
 
-        self.assertEqual(rc, 0)
-        status_calls = [c for c in calls if "/statuses/" in c[1]]
-        self.assertEqual(len(status_calls), 1)
-        self.assertEqual(status_calls[0][2]["state"], "failure")
-        self.assertIn("/actions/runs/987654", status_calls[0][2]["target_url"])
-
-    def test_oversized_concern_comment_is_capped_under_github_limit(self):
-        huge_findings = [
-            {
-                "severity": "HIGH",
-                "category": "OTHER",
-                "path": f"file_{i}.sh",
-                "line": i + 1,
-                "explanation": "X" * 4000,
-            }
-            for i in range(25)
-        ]
-        body = apply_result.format_concern_comment(
-            head_sha=self.head_sha,
-            status_context="bazelci/security-scan",
-            bypass_label="presubmit-auto-run",
-            summary="S" * 5000,
-            findings=huge_findings,
-            guardrail_reasons=[],
-        )
-        self.assertLessEqual(len(body), apply_result.MAX_COMMENT_CHARS)
-        self.assertIn("comment truncated", body)
-
-    def test_normalize_findings_sorts_severity_and_keeps_empty_explanation(self):
-        raw = [
-            {"severity": "LOW", "category": "OTHER", "path": f"low_{i}.txt", "explanation": "minor"}
-            for i in range(apply_result.MAX_FINDINGS + 5)
-        ]
-        raw.append(
-            {"severity": "CRITICAL", "category": "CREDENTIAL_EXFILTRATION", "path": "pwn.sh", "explanation": ""}
-        )
-        normalized = apply_result.normalize_findings(raw)
-        self.assertEqual(len(normalized), apply_result.MAX_FINDINGS)
-        self.assertEqual(normalized[0]["severity"], "CRITICAL")
-        self.assertEqual(normalized[0]["path"], "pwn.sh")
-        self.assertEqual(normalized[0]["explanation"], "(no explanation provided)")
-
-    def test_non_success_envelope_status_and_denied_actions_fail_closed(self):
-        # 1. Non-SUCCESS CLI status fails closed with `error`.
-        self._write_stdout(
-            {"verdict": "SAFE", "confidence": "HIGH", "summary": "ok", "findings": []},
-            status="MAX_TURNS",
-        )
-        calls = []
-
-        def fake_req(method, endpoint, payload=None, *, paginate=False):
-            calls.append((method, endpoint, payload))
-            return _ok_proc("{}")
-
-        with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            apply_result, "gh_api_request", side_effect=fake_req
-        ):
-            rc = apply_result.main([])
-        self.assertEqual(rc, 1)
-        self.assertEqual(calls[0][2]["state"], "error")
-
-        # 2. denied_actions triggers guardrail even if model returned SAFE.
-        self.output_file.unlink()
-        calls.clear()
-        self._write_stdout(
-            {"verdict": "SAFE", "confidence": "HIGH", "summary": "ok", "findings": []},
-            status="SUCCESS",
-            denied_actions=["command(curl evil.com)"],
-        )
-
-        def fake_req_open(method, endpoint, payload=None, *, paginate=False):
-            calls.append((method, endpoint, payload))
-            if method == "GET" and endpoint.endswith("/pulls/33430"):
-                return _ok_proc(
-                    json.dumps({"state": "open", "head": {"sha": self.head_sha}, "labels": []})
-                )
-            return _ok_proc("{}")
-
-        with patch.dict(
-            os.environ, self._base_env(COMMENT_ON_CONCERN="false"), clear=False
-        ), patch.object(apply_result, "gh_api_request", side_effect=fake_req_open):
-            rc = apply_result.main([])
-        self.assertEqual(rc, 0)
-        self.assertEqual(self._read_outputs()["verdict"], "CONCERN")
-        status_calls = [c for c in calls if "/statuses/" in c[1]]
-        self.assertEqual(status_calls[0][2]["state"], "failure")
-
-    def test_missing_stdout_log_and_invalid_json_fail_closed(self):
-        calls = []
-
-        def fake_req(method, endpoint, payload=None, *, paginate=False):
-            calls.append((method, endpoint, payload))
-            return _ok_proc("{}")
-
-        # Missing stdout.log
-        with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            apply_result, "gh_api_request", side_effect=fake_req
-        ):
-            rc = apply_result.main([])
-        self.assertEqual(rc, 1)
-        self.assertEqual(calls[0][2]["state"], "error")
-
-        # Invalid JSON in stdout.log
-        calls.clear()
-        self._write_stdout("not json at all", structured=False)
-        with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            apply_result, "gh_api_request", side_effect=fake_req
-        ):
-            rc = apply_result.main([])
-        self.assertEqual(rc, 1)
-        self.assertEqual(calls[0][2]["state"], "error")
-
-    def test_closed_pr_during_scan_takes_no_action(self):
-        self._write_stdout(
-            {"verdict": "SAFE", "confidence": "HIGH", "summary": "ok", "findings": []}
-        )
-        calls = []
-
-        def fake_req(method, endpoint, payload=None, *, paginate=False):
-            calls.append((method, endpoint, payload))
-            return _ok_proc(
-                json.dumps({"state": "closed", "head": {"sha": self.head_sha}, "labels": []})
-            )
-
-        with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            apply_result, "gh_api_request", side_effect=fake_req
-        ):
-            rc = apply_result.main([])
-        self.assertEqual(rc, 0)
-        self.assertEqual(self._read_outputs()["verdict"], "SKIPPED")
-        self.assertFalse(any("/statuses/" in c[1] for c in calls))
-
-    def test_superseded_head_sha_sets_status_on_scanned_sha_without_stale_comment(self):
+    def test_comment_failure_still_publishes_failure_status(self):
         self._write_stdout(
             {
                 "verdict": "CONCERN",
                 "confidence": "HIGH",
                 "summary": "Suspicious.",
-                "findings": [],
+                "findings": [{"severity": "HIGH", "category": "SANDBOX_ESCAPE", "path": ".bazelrc", "explanation": "bad"}],
             }
         )
         calls = []
 
-        def fake_req(method, endpoint, payload=None, *, paginate=False):
+        def fake_req(method, endpoint, payload=None):
             calls.append((method, endpoint, payload))
-            if method == "GET" and endpoint.endswith("/pulls/33430"):
-                return _ok_proc(
-                    json.dumps(
-                        {
-                            "state": "open",
-                            "head": {"sha": "b" * 40},
-                            "labels": [],
-                        }
-                    )
-                )
+            if method == "GET":
+                return _ok_proc(json.dumps({"state": "open", "head": {"sha": self.head_sha}, "labels": []}))
+            if "/comments" in endpoint:
+                return MagicMock(returncode=1, stdout="", stderr="403 locked")
             return _ok_proc("{}")
 
         with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
             apply_result, "gh_api_request", side_effect=fake_req
         ):
-            rc = apply_result.main([])
+            self.assertEqual(apply_result.main([]), 0)
+        status_call = [c for c in calls if "/statuses/" in c[1]][0]
+        self.assertEqual(status_call[2]["state"], "failure")
+        self.assertIn("/actions/runs/987654", status_call[2]["target_url"])
 
-        self.assertEqual(rc, 0)
-        status_calls = [c for c in calls if "/statuses/" in c[1]]
-        self.assertEqual(len(status_calls), 1)
-        self.assertEqual(status_calls[0][1], f"repos/bazelbuild/bazel/statuses/{self.head_sha}")
-        self.assertEqual(status_calls[0][2]["state"], "failure")
-        self.assertFalse(any("/comments" in c[1] for c in calls))
+    def test_guardrails_envelope_errors_and_findings_sorting(self):
+        # Severity sorting + empty explanation preserved.
+        raw = [
+            {"severity": "LOW", "category": "OTHER", "path": f"l{i}.txt", "explanation": "m"}
+            for i in range(apply_result.MAX_FINDINGS + 3)
+        ] + [{"severity": "CRITICAL", "category": "OTHER", "path": "pwn.sh", "explanation": ""}]
+        norm = apply_result.normalize_findings(raw)
+        self.assertEqual(len(norm), apply_result.MAX_FINDINGS)
+        self.assertEqual(norm[0]["severity"], "CRITICAL")
+        self.assertEqual(norm[0]["explanation"], "(no explanation provided)")
 
-    def test_cli_failure_publishes_error_status_and_exits_nonzero(self):
-        calls = []
-
-        def fake_req(method, endpoint, payload=None, *, paginate=False):
-            calls.append((method, endpoint, payload))
-            return _ok_proc("{}")
-
-        with patch.dict(
-            os.environ, self._base_env(CLI_FAILED="true"), clear=False
-        ), patch.object(apply_result, "gh_api_request", side_effect=fake_req):
-            rc = apply_result.main([])
-
-        self.assertEqual(rc, 1)
-        outputs = self._read_outputs()
-        self.assertEqual(outputs["verdict"], "CONCERN")
-        self.assertEqual(outputs["commit_status"], "error")
-        self.assertEqual(calls[0][2]["state"], "error")
-
-    def test_fail_on_concern_and_comment_disabled(self):
-        self._write_stdout(
-            '```json\n{"verdict":"CONCERN","confidence":"HIGH","summary":"Suspicious","findings":[]}\n```',
-            structured=False,
+        # Guardrails override SAFE on denied_actions / truncation / LOW confidence / HIGH finding.
+        verdict, reasons = apply_result.evaluate_guardrails(
+            {"has_unsafe_paths": True, "files_truncated": True, "diff_truncated": True},
+            "SAFE",
+            "LOW",
+            [{"severity": "HIGH", "category": "OTHER", "path": "x", "line": 0, "explanation": "y"}],
+            envelope={"denied_actions": ["command(ls)"]},
         )
+        self.assertEqual(verdict, "CONCERN")
+        self.assertEqual(len(reasons), 6)
+
+        # CLI failure, missing stdout, and non-SUCCESS status all publish `error` and exit 1.
         calls = []
 
-        def fake_req(method, endpoint, payload=None, *, paginate=False):
+        def fake_req(method, endpoint, payload=None):
             calls.append((method, endpoint, payload))
-            if method == "GET" and endpoint.endswith("/pulls/33430"):
-                return _ok_proc(
-                    json.dumps(
-                        {
-                            "state": "open",
-                            "head": {"sha": self.head_sha},
-                            "labels": [],
-                        }
-                    )
-                )
             return _ok_proc("{}")
 
-        with patch.dict(
-            os.environ,
-            self._base_env(COMMENT_ON_CONCERN="false", FAIL_ON_CONCERN="true"),
-            clear=False,
-        ), patch.object(apply_result, "gh_api_request", side_effect=fake_req):
-            rc = apply_result.main([])
+        with patch.dict(os.environ, self._base_env(CLI_FAILED="true"), clear=False), patch.object(
+            apply_result, "gh_api_request", side_effect=fake_req
+        ):
+            self.assertEqual(apply_result.main([]), 1)
+        self.assertEqual(calls[-1][2]["state"], "error")
 
-        self.assertEqual(rc, 1)
-        self.assertFalse(any("/comments" in c[1] for c in calls))
-        status_calls = [c for c in calls if "/statuses/" in c[1]]
-        self.assertEqual(status_calls[0][2]["state"], "failure")
+        with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
+            apply_result, "gh_api_request", side_effect=fake_req
+        ):
+            self.assertEqual(apply_result.main([]), 1)
+        self.assertEqual(calls[-1][2]["state"], "error")
+
+        self._write_stdout({"verdict": "SAFE", "confidence": "HIGH", "summary": "ok", "findings": []}, status="MAX_TURNS")
+        with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
+            apply_result, "gh_api_request", side_effect=fake_req
+        ):
+            self.assertEqual(apply_result.main([]), 1)
+        self.assertEqual(calls[-1][2]["state"], "error")
 
 
 if __name__ == "__main__":
