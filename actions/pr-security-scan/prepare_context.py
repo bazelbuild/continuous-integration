@@ -22,6 +22,7 @@ import re
 import subprocess
 import sys
 
+import scan_common
 from scan_common import (
     DEFAULT_BYPASS_LABEL,
     DEFAULT_STATUS_CONTEXT,
@@ -31,11 +32,14 @@ from scan_common import (
     TRUSTED_AUTHOR_ASSOCIATIONS,
     TRUSTED_BOTS,
     append_step_summary,
+    build_run_url,
     is_safe_repo_rel_path,
     is_valid_label_name,
     is_valid_status_context,
+    record_outcome,
     sanitize_untrusted_multiline,
     sanitize_untrusted_str,
+    set_commit_status,
     write_github_output,
 )
 
@@ -59,15 +63,8 @@ def is_safe_git_ref(ref_name):
     )
 
 
-def gh_api(endpoint):
-    res = subprocess.run(
-        ["gh", "api", endpoint],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
+def gh_api_get(endpoint):
+    res = scan_common.gh_api_request("GET", endpoint)
     if res.returncode != 0:
         raise RuntimeError(
             f"gh api {endpoint} failed (exit {res.returncode}): {res.stderr.strip()}"
@@ -327,15 +324,7 @@ def main():
     def skip_run(log_msg, summary_msg):
         print(log_msg)
         append_step_summary([f"- **Outcome:** ⏭️ {summary_msg}"])
-        write_github_output(
-            {
-                "should_run": "false",
-                "auto_approve": "false",
-                "missing_api_key": "false",
-                "verdict": "SKIPPED",
-                "commit_status": "",
-            }
-        )
+        write_github_output({"should_run": "false", "verdict": "SKIPPED", "commit_status": ""})
         return 0
 
     is_labeled_bypass = (
@@ -351,7 +340,7 @@ def main():
             f"Skipped PR #{pr_number} (label `{safe_lbl}` is not bypass label)",
         )
 
-    pr_info = gh_api(f"repos/{repo}/pulls/{pr_number}")
+    pr_info = gh_api_get(f"repos/{repo}/pulls/{pr_number}")
     pr_state = str(pr_info.get("state") or "").strip().lower()
     if pr_state != "open":
         return skip_run(
@@ -373,20 +362,10 @@ def main():
     has_bypass_label = bool(bypass_label and bypass_label in existing_labels)
 
     raw_author = str((pr_info.get("user") or {}).get("login") or "")
+    safe_author = sanitize_untrusted_str(raw_author, max_len=80)
     author_assoc = sanitize_untrusted_str(pr_info.get("author_association") or "", max_len=40).upper()
     is_trusted = raw_author.strip().lower() in TRUSTED_BOTS or author_assoc in TRUSTED_AUTHOR_ASSOCIATIONS
-
-    base_meta = {
-        "repository": repo,
-        "pull_request_number": int(pr_number),
-        "head_sha": head_sha,
-        "run_id": run_id,
-        "status_context": status_context,
-        "bypass_label": bypass_label,
-        "pr_author": sanitize_untrusted_str(raw_author, max_len=80),
-        "pr_author_association": author_assoc,
-        "trusted_author": is_trusted,
-    }
+    run_url = build_run_url(repo, run_id)
 
     if is_labeled_bypass and not has_bypass_label:
         return skip_run(
@@ -395,40 +374,56 @@ def main():
         )
 
     if has_bypass_label:
-        _write_context({**base_meta, "bypass_reason": "label"})
-        write_github_output(
-            {
-                "should_run": "false",
-                "auto_approve": "true",
-                "missing_api_key": "false",
-                "verdict": "BYPASSED",
-                "pr_number": pr_number,
-            }
+        set_commit_status(
+            repo,
+            head_sha,
+            state="success",
+            context=status_context,
+            description=f"Skipped scan: PR has '{bypass_label}' label",
+            target_url=run_url,
+        )
+        record_outcome(
+            f"✅ Bypassed scan via manual label `{bypass_label}` (`{head_sha[:10]}`)",
+            "BYPASSED",
+            status_context,
+            "success",
+            {"should_run": "false", "pr_number": pr_number},
         )
         return 0
 
     if is_trusted:
-        _write_context({**base_meta, "bypass_reason": "trusted_author"})
-        write_github_output(
-            {
-                "should_run": "false",
-                "auto_approve": "true",
-                "missing_api_key": "false",
-                "verdict": "TRUSTED",
-                "pr_number": pr_number,
-            }
+        set_commit_status(
+            repo,
+            head_sha,
+            state="success",
+            context=status_context,
+            description=f"Skipped scan: trusted author ({safe_author})",
+            target_url=run_url,
+        )
+        record_outcome(
+            f"✅ Skipped scan for trusted author `{safe_author}` (`{head_sha[:10]}`)",
+            "TRUSTED",
+            status_context,
+            "success",
+            {"should_run": "false", "pr_number": pr_number},
         )
         return 0
 
     if not gemini_api_key_set:
-        _write_context({**base_meta, "missing_api_key": True})
-        write_github_output(
-            {
-                "should_run": "false",
-                "auto_approve": "false",
-                "missing_api_key": "true",
-                "pr_number": pr_number,
-            }
+        set_commit_status(
+            repo,
+            head_sha,
+            state="error",
+            context=status_context,
+            description="Security scan unavailable: GEMINI_API_KEY is not configured",
+            target_url=run_url,
+        )
+        record_outcome(
+            f"⚠️ Skipped PR #{pr_number} (`GEMINI_API_KEY` not configured)",
+            "SKIPPED",
+            status_context,
+            "error",
+            {"should_run": "false", "pr_number": pr_number},
         )
         return 0
 
@@ -443,7 +438,14 @@ def main():
 
     context_json_str = _write_context(
         {
-            **base_meta,
+            "repository": repo,
+            "pull_request_number": int(pr_number),
+            "head_sha": head_sha,
+            "run_id": run_id,
+            "status_context": status_context,
+            "bypass_label": bypass_label,
+            "pr_author": safe_author,
+            "pr_author_association": author_assoc,
             "workspace_root": str(pathlib.Path.cwd().resolve()),
             "base_ref": sanitize_untrusted_str(base_ref, max_len=120),
             "base_sha": effective_base_sha,
@@ -457,14 +459,15 @@ def main():
         }
     )
     render_scan_prompt(context_json_str)
-    write_github_output(
-        {
-            "should_run": "true",
-            "auto_approve": "false",
-            "missing_api_key": "false",
-            "pr_number": pr_number,
-        }
+    set_commit_status(
+        repo,
+        head_sha,
+        state="pending",
+        context=status_context,
+        description="Running automated PR security scan...",
+        target_url=run_url,
     )
+    write_github_output({"should_run": "true", "pr_number": pr_number})
     return 0
 
 

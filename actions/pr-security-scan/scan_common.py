@@ -14,8 +14,10 @@
 # limitations under the License.
 """Shared constants, sanitizers, and helpers for PR security scanning."""
 
+import json
 import os
 import re
+import subprocess
 
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 PR_NUMBER_RE = re.compile(r"^[1-9]\d*$")
@@ -108,3 +110,55 @@ def write_github_output(pairs):
         for key, value in pairs.items():
             clean_val = str(value).replace("\r", " ").replace("\n", " ")
             out.write(f"{key}={clean_val}\n")
+
+
+def gh_api_request(method, endpoint, payload=None):
+    cmd = ["gh", "api"]
+    if method != "GET":
+        cmd.extend(["--method", method])
+    cmd.append(endpoint)
+    input_str = None
+    if payload is not None:
+        cmd.extend(["--input", "-"])
+        input_str = json.dumps(payload)
+    return subprocess.run(
+        cmd,
+        input=input_str,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+
+
+def build_run_url(repo, run_id):
+    run_id_str = str(run_id or "").strip()
+    return f"https://github.com/{repo}/actions/runs/{run_id_str}" if run_id_str.isdigit() else ""
+
+
+def set_commit_status(repo, head_sha, *, state, context, description, target_url=""):
+    payload = {
+        "state": state,
+        "context": context,
+        "description": truncate_status_description(description),
+    }
+    if target_url:
+        payload["target_url"] = target_url
+    res = gh_api_request("POST", f"repos/{repo}/statuses/{head_sha}", payload=payload)
+    if res.returncode != 0:
+        raise RuntimeError(
+            f"Failed to set commit status {context!r}={state!r} on {head_sha[:10]} "
+            f"(exit {res.returncode}): {res.stderr.strip()} {res.stdout.strip()}"
+        )
+
+
+def record_outcome(outcome_line, verdict, status_context, commit_status, extra_outputs=None):
+    lines = [f"- **Outcome:** {outcome_line}", f"- **Verdict:** `{verdict}`"]
+    if commit_status:
+        lines.append(f"- **Commit Status (`{status_context}`):** `{commit_status}`")
+    append_step_summary(lines)
+    outputs = {"verdict": verdict, "commit_status": commit_status}
+    if extra_outputs:
+        outputs.update(extra_outputs)
+    write_github_output(outputs)

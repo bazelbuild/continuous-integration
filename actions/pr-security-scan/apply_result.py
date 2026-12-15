@@ -14,24 +14,23 @@
 # limitations under the License.
 """Validates PR security scan output, publishes commit status, and posts findings on concerns."""
 
-import argparse
 import json
 import os
 import pathlib
 import re
-import subprocess
 import sys
 
+import scan_common
 from scan_common import (
     GUARDRAIL_BANNER_PREFIX,
     REPO_RE,
     SHA_RE,
-    append_step_summary,
+    build_run_url,
     is_safe_repo_rel_path,
     is_valid_status_context,
+    record_outcome,
     sanitize_untrusted_str,
-    truncate_status_description,
-    write_github_output,
+    set_commit_status,
 )
 
 ALLOWED_VERDICTS = frozenset({"SAFE", "CONCERN"})
@@ -56,28 +55,8 @@ MARKDOWN_CODE_SPAN_RE = re.compile(
 BARE_AT_MENTION_RE = re.compile(r"(?<![A-Za-z0-9_.\-/])@(?=[A-Za-z0-9])")
 
 
-def gh_api_request(method, endpoint, payload=None):
-    cmd = ["gh", "api"]
-    if method != "GET":
-        cmd.extend(["--method", method])
-    cmd.append(endpoint)
-    input_str = None
-    if payload is not None:
-        cmd.extend(["--input", "-"])
-        input_str = json.dumps(payload)
-    return subprocess.run(
-        cmd,
-        input=input_str,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
-
-
 def get_live_pr_state(repo, pr_number):
-    res = gh_api_request("GET", f"repos/{repo}/pulls/{pr_number}")
+    res = scan_common.gh_api_request("GET", f"repos/{repo}/pulls/{pr_number}")
     if res.returncode != 0:
         raise RuntimeError(f"Failed to fetch PR #{pr_number} (exit {res.returncode}): {res.stderr.strip()}")
     data = json.loads(res.stdout)
@@ -91,29 +70,8 @@ def get_live_pr_state(repo, pr_number):
     return state, head_sha, labels
 
 
-def build_run_url(repo, run_id):
-    run_id_str = str(run_id or "").strip()
-    return f"https://github.com/{repo}/actions/runs/{run_id_str}" if run_id_str.isdigit() else ""
-
-
-def set_commit_status(repo, head_sha, *, state, context, description, target_url=""):
-    payload = {
-        "state": state,
-        "context": context,
-        "description": truncate_status_description(description),
-    }
-    if target_url:
-        payload["target_url"] = target_url
-    res = gh_api_request("POST", f"repos/{repo}/statuses/{head_sha}", payload=payload)
-    if res.returncode != 0:
-        raise RuntimeError(
-            f"Failed to set commit status {context!r}={state!r} on {head_sha[:10]} "
-            f"(exit {res.returncode}): {res.stderr.strip()} {res.stdout.strip()}"
-        )
-
-
 def post_concern_comment(repo, pr_number, body):
-    res = gh_api_request("POST", f"repos/{repo}/issues/{pr_number}/comments", payload={"body": body})
+    res = scan_common.gh_api_request("POST", f"repos/{repo}/issues/{pr_number}/comments", payload={"body": body})
     if res.returncode != 0:
         raise RuntimeError(
             f"Failed to post PR comment on #{pr_number} (exit {res.returncode}): {res.stderr.strip()}"
@@ -286,14 +244,6 @@ def _load_validated_context():
     return context, repo, pr_number, head_sha, status_context
 
 
-def _record_outcome(outcome_line, verdict, status_context, commit_status):
-    lines = [f"- **Outcome:** {outcome_line}", f"- **Verdict:** `{verdict}`"]
-    if commit_status:
-        lines.append(f"- **Commit Status (`{status_context}`):** `{commit_status}`")
-    append_step_summary(lines)
-    write_github_output({"verdict": verdict, "commit_status": commit_status})
-
-
 def _fail_closed_on_error(repo, pr_number, head_sha, status_context, run_url, outcome_line):
     try:
         set_commit_status(
@@ -306,102 +256,10 @@ def _fail_closed_on_error(repo, pr_number, head_sha, status_context, run_url, ou
         )
     except Exception as exc:  # pylint: disable=broad-except
         print(f"Warning: could not publish error commit status on PR #{pr_number}: {exc}", file=sys.stderr)
-    _record_outcome(outcome_line, "CONCERN", status_context, "error")
+    record_outcome(outcome_line, "CONCERN", status_context, "error")
 
 
-def handle_pending():
-    context, repo, _, head_sha, status_context = _load_validated_context()
-    set_commit_status(
-        repo,
-        head_sha,
-        state="pending",
-        context=status_context,
-        description="Running automated PR security scan...",
-        target_url=build_run_url(repo, context.get("run_id")),
-    )
-    return 0
-
-
-def handle_missing_key():
-    context, repo, pr_number, head_sha, status_context = _load_validated_context()
-    if context.get("missing_api_key") is not True:
-        raise RuntimeError("context.json does not confirm missing_api_key")
-    set_commit_status(
-        repo,
-        head_sha,
-        state="error",
-        context=status_context,
-        description="Security scan unavailable: GEMINI_API_KEY is not configured",
-        target_url=build_run_url(repo, context.get("run_id")),
-    )
-    _record_outcome(
-        f"⚠️ Skipped PR #{pr_number} (`GEMINI_API_KEY` not configured)",
-        "SKIPPED",
-        status_context,
-        "error",
-    )
-    return 0
-
-
-def handle_bypass():
-    context, repo, pr_number, head_sha, status_context = _load_validated_context()
-    bypass_reason = str(context.get("bypass_reason") or "").strip()
-    bypass_label = str(context.get("bypass_label") or "").strip()
-    if bypass_reason not in ("label", "trusted_author"):
-        raise RuntimeError(f"Unexpected bypass_reason={bypass_reason!r}")
-
-    live_state, live_head_sha, live_labels = get_live_pr_state(repo, pr_number)
-    if live_state != "open":
-        _record_outcome(f"⏭️ Skipped PR #{pr_number} (`state={live_state}`)", "SKIPPED", status_context, "")
-        return 0
-
-    if bypass_reason == "label":
-        if not bypass_label or bypass_label not in live_labels or live_head_sha != head_sha:
-            _record_outcome(
-                f"⏭️ Skipped label bypass on PR #{pr_number} (label removed or head SHA changed)",
-                "SKIPPED",
-                status_context,
-                "",
-            )
-            return 0
-        desc = f"Skipped scan: PR has '{bypass_label}' label"
-        verdict = "BYPASSED"
-        outcome = f"✅ Bypassed scan via manual label `{bypass_label}` (`{head_sha[:10]}`)"
-    else:
-        if context.get("trusted_author") is not True:
-            raise RuntimeError("context.json does not confirm trusted_author")
-        author = sanitize_untrusted_str(context.get("pr_author") or "", max_len=80)
-        desc = f"Skipped scan: trusted author ({author})"
-        verdict = "TRUSTED"
-        outcome = f"✅ Skipped scan for trusted author `{author}` (`{head_sha[:10]}`)"
-
-    set_commit_status(
-        repo,
-        head_sha,
-        state="success",
-        context=status_context,
-        description=desc,
-        target_url=build_run_url(repo, context.get("run_id")),
-    )
-    _record_outcome(outcome, verdict, status_context, "success")
-    return 0
-
-
-def main(argv=None):
-    parser = argparse.ArgumentParser()
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--pending", action="store_true")
-    mode.add_argument("--bypass", action="store_true")
-    mode.add_argument("--missing-key", action="store_true")
-    args = parser.parse_args(argv)
-
-    if args.pending:
-        return handle_pending()
-    if args.bypass:
-        return handle_bypass()
-    if args.missing_key:
-        return handle_missing_key()
-
+def main():
     context, repo, pr_number, head_sha, status_context = _load_validated_context()
     run_url = build_run_url(repo, context.get("run_id"))
     if os.environ.get("CLI_FAILED", "").strip().lower() == "true":
@@ -437,7 +295,7 @@ def main(argv=None):
         )
         return 1
     if live_state != "open":
-        _record_outcome(f"⏭️ PR #{pr_number} is no longer open (`state={live_state}`)", "SKIPPED", status_context, "")
+        record_outcome(f"⏭️ PR #{pr_number} is no longer open (`state={live_state}`)", "SKIPPED", status_context, "")
         return 0
 
     bypass_label = str(context.get("bypass_label") or "").strip()
@@ -451,14 +309,14 @@ def main(argv=None):
                 description=f"Skipped scan: PR has '{bypass_label}' label",
                 target_url=run_url,
             )
-            _record_outcome(
+            record_outcome(
                 f"✅ PR #{pr_number} gained `{bypass_label}` label during scan (`{head_sha[:10]}`)",
                 "BYPASSED",
                 status_context,
                 "success",
             )
         else:
-            _record_outcome(
+            record_outcome(
                 f"⏭️ PR #{pr_number} now has `{bypass_label}` label on a newer commit",
                 "SKIPPED",
                 status_context,
@@ -475,7 +333,7 @@ def main(argv=None):
             description="No CI security concerns found",
             target_url=run_url,
         )
-        _record_outcome(f"✅ No security concerns found for `{head_sha[:10]}`", "SAFE", status_context, "success")
+        record_outcome(f"✅ No security concerns found for `{head_sha[:10]}`", "SAFE", status_context, "success")
         return 0
 
     comment_url = ""
@@ -511,7 +369,7 @@ def main(argv=None):
     outcome = f"🚨 Security concerns detected on `{head_sha[:10]}`"
     if comment_url:
         outcome += f" ([view comment]({comment_url}))"
-    _record_outcome(outcome, "CONCERN", status_context, "failure")
+    record_outcome(outcome, "CONCERN", status_context, "failure")
     return 0
 
 

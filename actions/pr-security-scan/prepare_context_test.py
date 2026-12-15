@@ -98,15 +98,28 @@ class PrepareContextTest(unittest.TestCase):
         env.update(overrides)
         return env
 
+    def _mock_gh_api(self, pr_info):
+        status_calls = []
+
+        def fake_req(method, endpoint, payload=None):
+            if method == "GET" and "/pulls/" in endpoint:
+                return MagicMock(returncode=0, stdout=json.dumps(pr_info), stderr="")
+            if method == "POST" and "/statuses/" in endpoint:
+                status_calls.append(payload)
+                return MagicMock(returncode=0, stdout="{}", stderr="")
+            raise AssertionError(f"Unexpected gh_api_request: {method} {endpoint}")
+
+        return fake_req, status_calls
+
     def test_skips_unrelated_labeled_and_closed_prs_but_scans_drafts(self):
         with patch.dict(
             os.environ, self._base_env(EVENT_ACTION="labeled", EVENT_LABEL="P2"), clear=False
-        ), patch.object(prepare_context, "gh_api") as mock_api:
+        ), patch.object(scan_common, "gh_api_request") as mock_api:
             self.assertEqual(prepare_context.main(), 0)
         mock_api.assert_not_called()
         self.assertEqual(self._read_outputs()["verdict"], "SKIPPED")
 
-        # Closed PR is skipped.
+        # Closed PR is skipped without publishing commit status.
         self.output_file.unlink(missing_ok=True)
         closed_pr = {
             "state": "closed",
@@ -117,20 +130,24 @@ class PrepareContextTest(unittest.TestCase):
             "author_association": "NONE",
             "labels": [],
         }
+        fake_req, status_calls = self._mock_gh_api(closed_pr)
         with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            prepare_context, "gh_api", return_value=closed_pr
+            scan_common, "gh_api_request", side_effect=fake_req
         ):
             self.assertEqual(prepare_context.main(), 0)
         self.assertEqual(self._read_outputs()["verdict"], "SKIPPED")
+        self.assertEqual(status_calls, [])
 
-        # Open draft PR is still scanned (Buildkite triggers on draft PRs).
+        # Open draft PR is still scanned (publishes pending).
         self.output_file.unlink(missing_ok=True)
         draft_pr = {**closed_pr, "state": "open", "draft": True}
+        fake_req, status_calls = self._mock_gh_api(draft_pr)
         with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            prepare_context, "gh_api", return_value=draft_pr
+            scan_common, "gh_api_request", side_effect=fake_req
         ):
             self.assertEqual(prepare_context.main(), 0)
         self.assertEqual(self._read_outputs()["should_run"], "true")
+        self.assertEqual([c["state"] for c in status_calls], ["pending"])
 
     def test_bypass_label_marks_pr_trusted_across_events_and_skips_when_removed(self):
         head_sha = self._create_pr_branch(
@@ -149,42 +166,47 @@ class PrepareContextTest(unittest.TestCase):
             "labels": [{"name": "presubmit-auto-run"}],
         }
 
-        # Bypass label skips scan on labeled, synchronize, and workflow_dispatch.
+        # Bypass label skips scan and publishes success on labeled, synchronize, and workflow_dispatch.
         for env_override in (
             {"EVENT_ACTION": "labeled", "EVENT_LABEL": "presubmit-auto-run", "GEMINI_API_KEY_SET": "false"},
             {"EVENT_ACTION": "synchronize"},
             {"EVENT_NAME": "workflow_dispatch", "EVENT_ACTION": ""},
         ):
             self.output_file.unlink(missing_ok=True)
+            fake_req, status_calls = self._mock_gh_api(pr_info)
             with patch.dict(os.environ, self._base_env(**env_override), clear=False), patch.object(
-                prepare_context, "gh_api", return_value=pr_info
+                scan_common, "gh_api_request", side_effect=fake_req
             ):
                 self.assertEqual(prepare_context.main(), 0)
-            self.assertEqual(self._read_outputs()["auto_approve"], "true")
-            self.assertEqual(self._read_outputs()["verdict"], "BYPASSED")
+            out = self._read_outputs()
+            self.assertEqual(out["should_run"], "false")
+            self.assertEqual(out["verdict"], "BYPASSED")
+            self.assertEqual(out["commit_status"], "success")
+            self.assertEqual([c["state"] for c in status_calls], ["success"])
 
         # If bypass label was removed before `labeled` event ran, skip without approving.
         self.output_file.unlink(missing_ok=True)
         pr_without_label = {**pr_info, "labels": []}
+        fake_req, status_calls = self._mock_gh_api(pr_without_label)
         with patch.dict(
             os.environ,
             self._base_env(EVENT_ACTION="labeled", EVENT_LABEL="presubmit-auto-run"),
             clear=False,
-        ), patch.object(prepare_context, "gh_api", return_value=pr_without_label):
+        ), patch.object(scan_common, "gh_api_request", side_effect=fake_req):
             self.assertEqual(prepare_context.main(), 0)
-        self.assertEqual(self._read_outputs()["auto_approve"], "false")
         self.assertEqual(self._read_outputs()["verdict"], "SKIPPED")
+        self.assertEqual(status_calls, [])
 
     def test_trusted_associations_and_bot_skip_scan_while_external_users_are_scanned(self):
         head_sha = self._create_pr_branch(
             "change", lambda: (self.root / "note.txt").write_text("hi\n", encoding="utf-8")
         )
-        for user, assoc, expect_auto in (
-            ("maintainer", "MEMBER", "true"),
-            ("collab-user", "COLLABORATOR", "true"),
-            ("bazel-io", "NONE", "true"),
-            ("contributor", "CONTRIBUTOR", "false"),
-            ("new-user", "FIRST_TIME_CONTRIBUTOR", "false"),
+        for user, assoc, expect_state, expect_should_run in (
+            ("maintainer", "MEMBER", "success", "false"),
+            ("collab-user", "COLLABORATOR", "success", "false"),
+            ("bazel-io", "NONE", "success", "false"),
+            ("contributor", "CONTRIBUTOR", "pending", "true"),
+            ("new-user", "FIRST_TIME_CONTRIBUTOR", "pending", "true"),
         ):
             self.output_file.unlink(missing_ok=True)
             pr_info = {
@@ -198,13 +220,15 @@ class PrepareContextTest(unittest.TestCase):
                 "author_association": assoc,
                 "labels": [],
             }
+            fake_req, status_calls = self._mock_gh_api(pr_info)
             with patch.dict(
                 os.environ, self._base_env(GEMINI_API_KEY_SET="true"), clear=False
-            ), patch.object(prepare_context, "gh_api", return_value=pr_info):
+            ), patch.object(scan_common, "gh_api_request", side_effect=fake_req):
                 self.assertEqual(prepare_context.main(), 0)
-            self.assertEqual(self._read_outputs()["auto_approve"], expect_auto)
+            self.assertEqual(self._read_outputs()["should_run"], expect_should_run)
+            self.assertEqual([c["state"] for c in status_calls], [expect_state])
 
-    def test_untrusted_pr_flags_missing_gemini_key(self):
+    def test_untrusted_pr_publishes_error_on_missing_gemini_key(self):
         pr_info = {
             "state": "open",
             "draft": False,
@@ -214,11 +238,15 @@ class PrepareContextTest(unittest.TestCase):
             "author_association": "NONE",
             "labels": [],
         }
+        fake_req, status_calls = self._mock_gh_api(pr_info)
         with patch.dict(
             os.environ, self._base_env(GEMINI_API_KEY_SET="false"), clear=False
-        ), patch.object(prepare_context, "gh_api", return_value=pr_info):
+        ), patch.object(scan_common, "gh_api_request", side_effect=fake_req):
             self.assertEqual(prepare_context.main(), 0)
-        self.assertEqual(self._read_outputs()["missing_api_key"], "true")
+        out = self._read_outputs()
+        self.assertEqual(out["should_run"], "false")
+        self.assertEqual(out["commit_status"], "error")
+        self.assertEqual([c["state"] for c in status_calls], ["error"])
 
     def test_stages_diff_without_checking_out_pr_and_handles_symlinks(self):
         def apply_attack():
@@ -238,10 +266,13 @@ class PrepareContextTest(unittest.TestCase):
             "author_association": "NONE",
             "labels": [],
         }
+        fake_req, status_calls = self._mock_gh_api(pr_info)
         with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            prepare_context, "gh_api", return_value=pr_info
+            scan_common, "gh_api_request", side_effect=fake_req
         ):
             self.assertEqual(prepare_context.main(), 0)
+
+        self.assertEqual([c["state"] for c in status_calls], ["pending"])
 
         self.assertEqual(self._git_out("rev-parse", "HEAD"), self.base_sha)
         ctx = json.loads((self.root / ".gemini/context.json").read_text(encoding="utf-8"))

@@ -24,6 +24,7 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import apply_result
+import scan_common
 
 
 def _ok_proc(stdout=""):
@@ -90,69 +91,6 @@ class ApplyResultTest(unittest.TestCase):
         env.update(overrides)
         return env
 
-    def test_pending_and_missing_key_modes(self):
-        calls = []
-
-        def fake_req(method, endpoint, payload=None):
-            calls.append((method, endpoint, payload))
-            return _ok_proc("{}")
-
-        with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            apply_result, "gh_api_request", side_effect=fake_req
-        ):
-            self.assertEqual(apply_result.main(["--pending"]), 0)
-        self.assertEqual(calls[0][2]["state"], "pending")
-
-        calls.clear()
-        self._write_context(missing_api_key=True)
-        with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            apply_result, "gh_api_request", side_effect=fake_req
-        ):
-            self.assertEqual(apply_result.main(["--missing-key"]), 0)
-        self.assertEqual(calls[0][2]["state"], "error")
-
-    def test_bypass_mode_trusted_and_label_toctou(self):
-        # Trusted author succeeds.
-        self._write_context(trusted_author=True, bypass_reason="trusted_author", pr_author="maint")
-        calls = []
-
-        def fake_open(method, endpoint, payload=None):
-            calls.append((method, endpoint, payload))
-            if method == "GET":
-                return _ok_proc(json.dumps({"state": "open", "head": {"sha": self.head_sha}, "labels": []}))
-            return _ok_proc("{}")
-
-        with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            apply_result, "gh_api_request", side_effect=fake_open
-        ):
-            self.assertEqual(apply_result.main(["--bypass"]), 0)
-        self.assertEqual(self._read_outputs()["verdict"], "TRUSTED")
-        self.assertEqual(calls[-1][2]["state"], "success")
-
-        # Label bypass refuses when head SHA changed (TOCTOU).
-        self.output_file.unlink()
-        calls.clear()
-        self._write_context(bypass_reason="label")
-
-        def fake_changed(method, endpoint, payload=None):
-            calls.append((method, endpoint, payload))
-            return _ok_proc(
-                json.dumps(
-                    {
-                        "state": "open",
-                        "head": {"sha": "b" * 40},
-                        "labels": [{"name": "presubmit-auto-run"}],
-                    }
-                )
-            )
-
-        with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            apply_result, "gh_api_request", side_effect=fake_changed
-        ):
-            self.assertEqual(apply_result.main(["--bypass"]), 0)
-        self.assertEqual(self._read_outputs()["verdict"], "SKIPPED")
-        self.assertFalse(any("/statuses/" in c[1] for c in calls))
-
     def test_safe_and_concern_publish_status_and_sanitized_comment(self):
         # SAFE
         self._write_stdout({"verdict": "SAFE", "confidence": "HIGH", "summary": "ok", "findings": []})
@@ -165,9 +103,9 @@ class ApplyResultTest(unittest.TestCase):
             return _ok_proc(json.dumps({"html_url": "https://github.com/comment/100"}))
 
         with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            apply_result, "gh_api_request", side_effect=fake_req
+            scan_common, "gh_api_request", side_effect=fake_req
         ):
-            self.assertEqual(apply_result.main([]), 0)
+            self.assertEqual(apply_result.main(), 0)
         self.assertEqual(self._read_outputs()["commit_status"], "success")
         self.assertFalse(any("/comments" in c[1] for c in calls))
 
@@ -191,9 +129,9 @@ class ApplyResultTest(unittest.TestCase):
             }
         )
         with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            apply_result, "gh_api_request", side_effect=fake_req
+            scan_common, "gh_api_request", side_effect=fake_req
         ):
-            self.assertEqual(apply_result.main([]), 0)
+            self.assertEqual(apply_result.main(), 0)
         comment_body = [c[2]["body"] for c in calls if "/comments" in c[1]][0]
         self.assertIn("`src/help_test.sh:12`", comment_body)
         self.assertNotIn("file://", comment_body)
@@ -223,9 +161,9 @@ class ApplyResultTest(unittest.TestCase):
             return _ok_proc("{}")
 
         with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            apply_result, "gh_api_request", side_effect=fake_req
+            scan_common, "gh_api_request", side_effect=fake_req
         ):
-            self.assertEqual(apply_result.main([]), 0)
+            self.assertEqual(apply_result.main(), 0)
         status_call = [c for c in calls if "/statuses/" in c[1]][0]
         self.assertEqual(status_call[2]["state"], "failure")
         self.assertIn("/actions/runs/987654", status_call[2]["target_url"])
@@ -260,22 +198,22 @@ class ApplyResultTest(unittest.TestCase):
             return _ok_proc("{}")
 
         with patch.dict(os.environ, self._base_env(CLI_FAILED="true"), clear=False), patch.object(
-            apply_result, "gh_api_request", side_effect=fake_req
+            scan_common, "gh_api_request", side_effect=fake_req
         ):
-            self.assertEqual(apply_result.main([]), 1)
+            self.assertEqual(apply_result.main(), 1)
         self.assertEqual(calls[-1][2]["state"], "error")
 
         with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            apply_result, "gh_api_request", side_effect=fake_req
+            scan_common, "gh_api_request", side_effect=fake_req
         ):
-            self.assertEqual(apply_result.main([]), 1)
+            self.assertEqual(apply_result.main(), 1)
         self.assertEqual(calls[-1][2]["state"], "error")
 
         self._write_stdout({"verdict": "SAFE", "confidence": "HIGH", "summary": "ok", "findings": []}, status="MAX_TURNS")
         with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            apply_result, "gh_api_request", side_effect=fake_req
+            scan_common, "gh_api_request", side_effect=fake_req
         ):
-            self.assertEqual(apply_result.main([]), 1)
+            self.assertEqual(apply_result.main(), 1)
         self.assertEqual(calls[-1][2]["state"], "error")
 
         # Transient error reading live PR state fails closed to `error` instead of leaving `pending`.
@@ -289,9 +227,9 @@ class ApplyResultTest(unittest.TestCase):
             return _ok_proc("{}")
 
         with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            apply_result, "gh_api_request", side_effect=fail_pr_get
+            scan_common, "gh_api_request", side_effect=fail_pr_get
         ):
-            self.assertEqual(apply_result.main([]), 1)
+            self.assertEqual(apply_result.main(), 1)
         self.assertEqual(calls[-1][2]["state"], "error")
 
         # If bypass label was added mid-scan, honor bypass instead of posting CONCERN/failure.
@@ -321,9 +259,9 @@ class ApplyResultTest(unittest.TestCase):
             return _ok_proc("{}")
 
         with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            apply_result, "gh_api_request", side_effect=fake_labeled_mid_scan
+            scan_common, "gh_api_request", side_effect=fake_labeled_mid_scan
         ):
-            self.assertEqual(apply_result.main([]), 0)
+            self.assertEqual(apply_result.main(), 0)
         self.assertEqual(self._read_outputs()["verdict"], "BYPASSED")
         self.assertEqual(calls[-1][2]["state"], "success")
         self.assertFalse(any("/comments" in c[1] for c in calls))

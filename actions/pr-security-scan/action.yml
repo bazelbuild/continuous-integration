@@ -28,10 +28,10 @@ inputs:
 outputs:
   verdict:
     description: 'Security scan verdict (SAFE, CONCERN, TRUSTED, BYPASSED, or SKIPPED)'
-    value: ${{ steps.apply_result.outputs.verdict || steps.apply_bypass_status.outputs.verdict || steps.apply_missing_key_status.outputs.verdict || steps.prepare_context.outputs.verdict }}
+    value: ${{ steps.apply_result.outputs.verdict || steps.prepare_context.outputs.verdict }}
   commit_status:
     description: 'Published GitHub commit status state (success, failure, error, or empty if skipped)'
-    value: ${{ steps.apply_result.outputs.commit_status || steps.apply_bypass_status.outputs.commit_status || steps.apply_missing_key_status.outputs.commit_status || steps.prepare_context.outputs.commit_status }}
+    value: ${{ steps.apply_result.outputs.commit_status || steps.prepare_context.outputs.commit_status }}
 
 runs:
   using: 'composite'
@@ -53,35 +53,6 @@ runs:
       run: |-
         set -euo pipefail
         python3 "${{ github.action_path }}/prepare_context.py"
-
-    - name: Publish success status for trusted actor or manual bypass label
-      if: steps.prepare_context.outputs.auto_approve == 'true'
-      id: apply_bypass_status
-      shell: bash
-      env:
-        GITHUB_TOKEN: ${{ inputs.github_token }}
-      run: |-
-        set -euo pipefail
-        python3 "${{ github.action_path }}/apply_result.py" --bypass
-
-    - name: Publish error status when GEMINI_API_KEY is missing
-      if: steps.prepare_context.outputs.missing_api_key == 'true'
-      id: apply_missing_key_status
-      shell: bash
-      env:
-        GITHUB_TOKEN: ${{ inputs.github_token }}
-      run: |-
-        set -euo pipefail
-        python3 "${{ github.action_path }}/apply_result.py" --missing-key
-
-    - name: Publish pending commit status
-      if: steps.prepare_context.outputs.should_run == 'true'
-      shell: bash
-      env:
-        GITHUB_TOKEN: ${{ inputs.github_token }}
-      run: |-
-        set -euo pipefail
-        python3 "${{ github.action_path }}/apply_result.py" --pending
 
     - name: Install Antigravity CLI
       if: steps.prepare_context.outputs.should_run == 'true'
