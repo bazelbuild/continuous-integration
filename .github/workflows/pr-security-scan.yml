@@ -1,0 +1,127 @@
+name: PR Security Scan
+
+on:
+  workflow_call:
+    inputs:
+      pr_number:
+        description: 'Pull request number to scan (defaults to triggering pull request)'
+        required: false
+        type: string
+        default: ''
+      status_context:
+        description: 'GitHub commit status context name published on the PR head commit'
+        required: false
+        type: string
+        default: 'bazelci/security-scan'
+      bypass_label:
+        description: 'Manual reviewer label that skips scanning and marks the commit status as success (empty string disables)'
+        required: false
+        type: string
+        default: 'presubmit-auto-run'
+      skip_trusted_authors:
+        description: 'Skip scanning and mark commit status as success for trusted authors'
+        required: false
+        type: boolean
+        default: true
+      trusted_bots:
+        description: 'Comma-separated list of trusted bot logins when skip_trusted_authors is true'
+        required: false
+        type: string
+        default: 'bazel-io,bazel-skybot'
+      comment_on_concern:
+        description: 'Post or update a PR comment with detailed security findings when concerns are detected'
+        required: false
+        type: boolean
+        default: true
+      fail_on_concern:
+        description: 'Exit with a non-zero status code when security concerns are detected'
+        required: false
+        type: boolean
+        default: false
+      additional_context:
+        description: 'Optional repository-specific security notes passed to the scanner'
+        required: false
+        type: string
+        default: ''
+      gemini_model:
+        description: 'Gemini model name'
+        required: false
+        type: string
+        default: 'gemini-4-neon'
+    secrets:
+      gemini_api_key:
+        description: 'Gemini API key used by Antigravity CLI'
+        required: false
+      status_token:
+        description: 'Optional GitHub token used only in deterministic steps to publish commit statuses and post comments (defaults to github.token)'
+        required: false
+    outputs:
+      verdict:
+        description: 'Security scan verdict (SAFE, CONCERN, TRUSTED, BYPASSED, or SKIPPED)'
+        value: ${{ jobs.scan.outputs.verdict }}
+      commit_status:
+        description: 'Published GitHub commit status state (success, failure, error, or empty)'
+        value: ${{ jobs.scan.outputs.commit_status }}
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    if: >-
+      github.event_name != 'pull_request_target' ||
+      github.event.action != 'labeled' ||
+      (inputs.bypass_label != '' && github.event.label.name == inputs.bypass_label)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+      statuses: write
+    concurrency:
+      group: pr-security-scan-${{ inputs.pr_number || github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: true
+    outputs:
+      verdict: ${{ steps.security_scan.outputs.verdict }}
+      commit_status: ${{ steps.security_scan.outputs.commit_status }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        with:
+          egress-policy: block
+          # play.googleapis.com:443 is used for Antigravity CLI background telemetry uploads;
+          # blocking it logs periodic i/o timeout errors and adds a 5s shutdown timeout.
+          allowed-endpoints: >
+            generativelanguage.googleapis.com:443
+            play.googleapis.com:443
+            api.github.com:443
+            github.com:443
+            storage.googleapis.com:443
+
+      - name: Checkout repository default branch
+        # SECURITY: Always check out the default branch rather than the untrusted PR head
+        # so pull_request_target never executes untrusted code from a fork PR.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch || 'master' }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Run Bazel CI PR Security Scanner
+        id: security_scan
+        uses: $/actions/pr-security-scan
+        with:
+          github_token: ${{ github.token }}
+          status_token: ${{ secrets.status_token || github.token }}
+          pr_number: ${{ inputs.pr_number || github.event.pull_request.number }}
+          status_context: ${{ inputs.status_context }}
+          bypass_label: ${{ inputs.bypass_label }}
+          skip_trusted_authors: ${{ inputs.skip_trusted_authors }}
+          trusted_bots: ${{ inputs.trusted_bots }}
+          comment_on_concern: ${{ inputs.comment_on_concern }}
+          fail_on_concern: ${{ inputs.fail_on_concern }}
+          additional_context: ${{ inputs.additional_context }}
+          gemini_api_key: ${{ secrets.gemini_api_key }}
+          gemini_model: ${{ inputs.gemini_model }}

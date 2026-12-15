@@ -1,0 +1,233 @@
+name: 'Bazel CI PR Security Scanner'
+description: 'Stages PR diffs safely without checking out untrusted code, runs Antigravity CLI (read-only) for CI security scanning, and publishes a GitHub commit status (skipping scans for trusted actors or a manual bypass label).'
+
+inputs:
+  github_token:
+    description: 'Read-only GitHub token used to read PR metadata and stage PR files (never passed to Antigravity CLI)'
+    required: true
+  status_token:
+    description: 'Privileged GitHub token used only in deterministic steps to publish commit statuses and post PR comments (defaults to github_token; never passed to Antigravity CLI)'
+    required: false
+    default: ''
+  pr_number:
+    description: 'Pull request number to scan'
+    required: true
+  status_context:
+    description: 'GitHub commit status context name published on the PR head commit'
+    required: false
+    default: 'bazelci/security-scan'
+  bypass_label:
+    description: 'Label that a reviewer can manually add to a PR to skip scanning and mark the commit status as success (empty string disables label bypass; never added automatically)'
+    required: false
+    default: 'presubmit-auto-run'
+  skip_trusted_authors:
+    description: 'Skip Gemini scanning and mark commit status as success for trusted authors (owners/org members/write-access users/trusted bots)'
+    required: false
+    default: 'true'
+  trusted_bots:
+    description: 'Comma-separated list of trusted bot logins when skip_trusted_authors is true'
+    required: false
+    default: 'bazel-io,bazel-skybot'
+  comment_on_concern:
+    description: 'Post or update a PR comment with detailed security findings when concerns are detected'
+    required: false
+    default: 'true'
+  fail_on_concern:
+    description: 'Exit with a non-zero status code when security concerns are detected'
+    required: false
+    default: 'false'
+  additional_context:
+    description: 'Optional repository-specific security notes passed to the scanner'
+    required: false
+    default: ''
+  gemini_api_key:
+    description: 'Gemini API key'
+    required: false
+    default: ''
+  gemini_model:
+    description: 'Gemini model name'
+    required: false
+    default: 'gemini-4-neon'
+
+outputs:
+  verdict:
+    description: 'Security scan verdict (SAFE, CONCERN, TRUSTED, BYPASSED, or SKIPPED)'
+    value: ${{ steps.apply_result.outputs.verdict || steps.apply_bypass_status.outputs.verdict || steps.apply_missing_key_status.outputs.verdict || steps.prepare_context.outputs.verdict }}
+  commit_status:
+    description: 'Published GitHub commit status state (success, failure, error, or empty if skipped)'
+    value: ${{ steps.apply_result.outputs.commit_status || steps.apply_bypass_status.outputs.commit_status || steps.apply_missing_key_status.outputs.commit_status || steps.prepare_context.outputs.commit_status }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Prepare PR security scan context
+      id: prepare_context
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github_token }}
+        GEMINI_API_KEY_SET: ${{ inputs.gemini_api_key != '' && 'true' || 'false' }}
+        REPOSITORY: ${{ github.repository }}
+        EVENT_NAME: ${{ github.event_name }}
+        EVENT_ACTION: ${{ github.event.action }}
+        EVENT_LABEL: ${{ github.event.label.name }}
+        EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        RUN_ID: ${{ github.run_id }}
+        PR_NUMBER: ${{ inputs.pr_number }}
+        STATUS_CONTEXT: ${{ inputs.status_context }}
+        BYPASS_LABEL: ${{ inputs.bypass_label }}
+        SKIP_TRUSTED_AUTHORS: ${{ inputs.skip_trusted_authors }}
+        TRUSTED_BOTS: ${{ inputs.trusted_bots }}
+        INPUT_CONTEXT: ${{ inputs.additional_context }}
+      run: |-
+        set -euo pipefail
+        python3 "${{ github.action_path }}/prepare_context.py"
+
+    - name: Publish success status for trusted author or manual bypass label
+      if: steps.prepare_context.outputs.auto_approve == 'true'
+      id: apply_bypass_status
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.status_token || inputs.github_token }}
+      run: |-
+        set -euo pipefail
+        python3 "${{ github.action_path }}/apply_result.py" --bypass
+
+    - name: Publish error status when GEMINI_API_KEY is missing
+      if: steps.prepare_context.outputs.missing_api_key == 'true'
+      id: apply_missing_key_status
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.status_token || inputs.github_token }}
+      run: |-
+        set -euo pipefail
+        python3 "${{ github.action_path }}/apply_result.py" --missing-key
+
+    - name: Publish pending commit status
+      if: steps.prepare_context.outputs.should_run == 'true'
+      id: set_pending_status
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.status_token || inputs.github_token }}
+      run: |-
+        set -euo pipefail
+        python3 "${{ github.action_path }}/apply_result.py" --pending
+
+    - name: Install Antigravity CLI
+      if: steps.prepare_context.outputs.should_run == 'true'
+      id: install_agy
+      shell: bash
+      env:
+        AGY_TARBALL_URL: 'https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/linux-x64/cli_linux_x64.tar.gz'
+        AGY_TARBALL_SHA512: 'b14aeb6be86ba4111ed327e18c6b7b624bb17d34dbf9d72b9e3abb77af7caf1108a45fe6f480764f1e95adeb684bc4112642bc0ce4d5a7637a6eef74edf85e0a'
+      run: |-
+        set -euo pipefail
+        AGY_BIN_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/agy-bin.XXXXXX")"
+        TARBALL_FILE="$(mktemp "${RUNNER_TEMP:-/tmp}/agy.XXXXXX.tar.gz")"
+        trap 'rm -f "${TARBALL_FILE}"' EXIT
+
+        curl -fsSL -o "${TARBALL_FILE}" "${AGY_TARBALL_URL}"
+        echo "${AGY_TARBALL_SHA512}  ${TARBALL_FILE}" | sha512sum -c -
+        tar -xzf "${TARBALL_FILE}" -C "${AGY_BIN_DIR}" antigravity
+        mv "${AGY_BIN_DIR}/antigravity" "${AGY_BIN_DIR}/agy"
+        chmod +x "${AGY_BIN_DIR}/agy"
+        "${AGY_BIN_DIR}/agy" --version
+        echo "agy_bin=${AGY_BIN_DIR}/agy" >> "${GITHUB_OUTPUT}"
+        echo "agy_bin_dir=${AGY_BIN_DIR}" >> "${GITHUB_OUTPUT}"
+
+    - name: Run Gemini PR security scan
+      if: steps.prepare_context.outputs.should_run == 'true' && steps.install_agy.outcome == 'success'
+      id: gemini_security_scan
+      shell: bash
+      env:
+        AGY_BIN: ${{ steps.install_agy.outputs.agy_bin }}
+        GEMINI_API_KEY: ${{ inputs.gemini_api_key }}
+        GEMINI_MODEL: ${{ inputs.gemini_model }}
+        AGY_CLI_NONINTERACTIVE_HEADLESS: '1'
+        AGY_CLI_MODEL_API_MAX_RETRIES: '10'
+      run: |-
+        set -euo pipefail
+        SETTINGS_FILE="$(mktemp "${RUNNER_TEMP:-/tmp}/agy-settings.XXXXXX.json")"
+        trap 'rm -f "${SETTINGS_FILE}"' EXIT
+
+        if [[ ! "${GEMINI_MODEL}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+          echo "::error::Invalid GEMINI_MODEL value."
+          echo "cli_failed=true" >> "${GITHUB_OUTPUT}"
+          exit 0
+        fi
+
+        mkdir -p gemini-artifacts
+        python3 - "${SETTINGS_FILE}" <<'PY'
+        import json, os, sys
+        ws = os.path.realpath(os.getcwd())
+        settings = {
+            "modelProvider": "gemini",
+            "allowNonWorkspaceAccess": False,
+            "permissions": {
+                "allow": [
+                    f"read_file({ws})",
+                ],
+                "deny": [
+                    f"read_file({ws}/.git)",
+                    "read_file(/proc)",
+                    "read_file(/sys)",
+                    "read_file(/etc)",
+                    "read_file(/tmp)",
+                    "read_file(/var)",
+                    "read_file(/root)",
+                    "write_file(*)",
+                    "command(*)",
+                    "read_url(*)",
+                    "execute_url(*)",
+                    "download_url(*)",
+                    "mcp(*)",
+                    "escalate_admin(*)",
+                ],
+            },
+        }
+        with open(sys.argv[1], "w", encoding="utf-8") as f:
+            json.dump(settings, f, indent=2)
+        PY
+
+        if ! timeout --signal=TERM --kill-after=30 600 \
+          env -u GITHUB_TOKEN -u GH_TOKEN -u ACTIONS_RUNTIME_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+          "${AGY_BIN}" \
+          --output-format json \
+          --json-schema "${{ github.action_path }}/scan_schema.json" \
+          --model "${GEMINI_MODEL}" \
+          --disable-slash-commands \
+          --settings "${SETTINGS_FILE}" \
+          --log-file gemini-artifacts/cli.log \
+          < .gemini/prompt.md \
+          > gemini-artifacts/stdout.log \
+          2> gemini-artifacts/stderr.log; then
+          echo "::error::Antigravity CLI exited with an error or timed out."
+          cat gemini-artifacts/stderr.log >&2 || true
+          tail -n 100 gemini-artifacts/cli.log >&2 || true
+          echo "cli_failed=true" >> "${GITHUB_OUTPUT}"
+          exit 0
+        fi
+        echo "cli_failed=false" >> "${GITHUB_OUTPUT}"
+
+    - name: Apply security scan result
+      if: (success() || failure()) && steps.prepare_context.outputs.should_run == 'true'
+      id: apply_result
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.status_token || inputs.github_token }}
+        COMMENT_ON_CONCERN: ${{ inputs.comment_on_concern }}
+        FAIL_ON_CONCERN: ${{ inputs.fail_on_concern }}
+        CLI_FAILED: ${{ (steps.install_agy.outcome != 'success' || steps.gemini_security_scan.outcome != 'success' || steps.gemini_security_scan.outputs.cli_failed != 'false') && 'true' || 'false' }}
+      run: |-
+        set -euo pipefail
+        python3 "${{ github.action_path }}/apply_result.py"
+
+    - name: Cleanup temporary files
+      if: always()
+      shell: bash
+      env:
+        AGY_BIN_DIR: ${{ steps.install_agy.outputs.agy_bin_dir }}
+      run: |-
+        if [[ -n "${AGY_BIN_DIR}" ]]; then
+          rm -rf "${AGY_BIN_DIR}"
+        fi
+        rm -rf .gemini/context.json .gemini/prompt.md gemini-artifacts
