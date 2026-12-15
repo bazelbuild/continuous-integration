@@ -88,7 +88,6 @@ class PrepareContextTest(unittest.TestCase):
             "EVENT_NAME": "pull_request_target",
             "EVENT_ACTION": "opened",
             "EVENT_LABEL": "",
-            "EVENT_HEAD_SHA": "",
             "RUN_ID": "123456",
             "STATUS_CONTEXT": "bazelci/security-scan",
             "BYPASS_LABEL": "presubmit-auto-run",
@@ -99,7 +98,7 @@ class PrepareContextTest(unittest.TestCase):
         env.update(overrides)
         return env
 
-    def test_skips_unrelated_labeled_closed_and_draft_prs(self):
+    def test_skips_unrelated_labeled_and_closed_prs_but_scans_drafts(self):
         with patch.dict(
             os.environ, self._base_env(EVENT_ACTION="labeled", EVENT_LABEL="P2"), clear=False
         ), patch.object(prepare_context, "gh_api") as mock_api:
@@ -107,23 +106,33 @@ class PrepareContextTest(unittest.TestCase):
         mock_api.assert_not_called()
         self.assertEqual(self._read_outputs()["verdict"], "SKIPPED")
 
-        for pr_patch in ({"state": "closed", "draft": False}, {"state": "open", "draft": True}):
-            self.output_file.unlink(missing_ok=True)
-            pr_info = {
-                **pr_patch,
-                "base": {"ref": "master", "sha": self.base_sha},
-                "head": {"sha": self.base_sha},
-                "user": {"login": "external-user"},
-                "author_association": "NONE",
-                "labels": [],
-            }
-            with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-                prepare_context, "gh_api", return_value=pr_info
-            ):
-                self.assertEqual(prepare_context.main(), 0)
-            self.assertEqual(self._read_outputs()["verdict"], "SKIPPED")
+        # Closed PR is skipped.
+        self.output_file.unlink(missing_ok=True)
+        closed_pr = {
+            "state": "closed",
+            "draft": False,
+            "base": {"ref": "master", "sha": self.base_sha},
+            "head": {"sha": self.base_sha},
+            "user": {"login": "external-user"},
+            "author_association": "NONE",
+            "labels": [],
+        }
+        with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
+            prepare_context, "gh_api", return_value=closed_pr
+        ):
+            self.assertEqual(prepare_context.main(), 0)
+        self.assertEqual(self._read_outputs()["verdict"], "SKIPPED")
 
-    def test_bypass_label_honors_exact_event_head_sha_and_rejects_mismatch_or_sync(self):
+        # Open draft PR is still scanned (Buildkite triggers on draft PRs).
+        self.output_file.unlink(missing_ok=True)
+        draft_pr = {**closed_pr, "state": "open", "draft": True}
+        with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
+            prepare_context, "gh_api", return_value=draft_pr
+        ):
+            self.assertEqual(prepare_context.main(), 0)
+        self.assertEqual(self._read_outputs()["should_run"], "true")
+
+    def test_bypass_label_marks_pr_trusted_across_events_and_skips_when_removed(self):
         head_sha = self._create_pr_branch(
             "commit-2",
             lambda: (self.root / "src" / "help_test.sh").write_text("echo 2\n", encoding="utf-8"),
@@ -140,46 +149,31 @@ class PrepareContextTest(unittest.TestCase):
             "labels": [{"name": "presubmit-auto-run"}],
         }
 
-        # Matching EVENT_HEAD_SHA on `labeled` bypasses.
-        with patch.dict(
-            os.environ,
-            self._base_env(
-                EVENT_ACTION="labeled",
-                EVENT_LABEL="presubmit-auto-run",
-                EVENT_HEAD_SHA=head_sha,
-                GEMINI_API_KEY_SET="false",
-            ),
-            clear=False,
-        ), patch.object(prepare_context, "gh_api", return_value=pr_info):
-            self.assertEqual(prepare_context.main(), 0)
-        self.assertEqual(self._read_outputs()["auto_approve"], "true")
-        self.assertEqual(self._read_outputs()["verdict"], "BYPASSED")
+        # Bypass label skips scan on labeled, synchronize, and workflow_dispatch.
+        for env_override in (
+            {"EVENT_ACTION": "labeled", "EVENT_LABEL": "presubmit-auto-run", "GEMINI_API_KEY_SET": "false"},
+            {"EVENT_ACTION": "synchronize"},
+            {"EVENT_NAME": "workflow_dispatch", "EVENT_ACTION": ""},
+        ):
+            self.output_file.unlink(missing_ok=True)
+            with patch.dict(os.environ, self._base_env(**env_override), clear=False), patch.object(
+                prepare_context, "gh_api", return_value=pr_info
+            ):
+                self.assertEqual(prepare_context.main(), 0)
+            self.assertEqual(self._read_outputs()["auto_approve"], "true")
+            self.assertEqual(self._read_outputs()["verdict"], "BYPASSED")
 
-        # Mismatched EVENT_HEAD_SHA on `labeled` refuses bypass.
-        self.output_file.unlink()
+        # If bypass label was removed before `labeled` event ran, skip without approving.
+        self.output_file.unlink(missing_ok=True)
+        pr_without_label = {**pr_info, "labels": []}
         with patch.dict(
             os.environ,
-            self._base_env(
-                EVENT_ACTION="labeled",
-                EVENT_LABEL="presubmit-auto-run",
-                EVENT_HEAD_SHA=self.base_sha,
-            ),
+            self._base_env(EVENT_ACTION="labeled", EVENT_LABEL="presubmit-auto-run"),
             clear=False,
-        ), patch.object(prepare_context, "gh_api", return_value=pr_info):
+        ), patch.object(prepare_context, "gh_api", return_value=pr_without_label):
             self.assertEqual(prepare_context.main(), 0)
         self.assertEqual(self._read_outputs()["auto_approve"], "false")
         self.assertEqual(self._read_outputs()["verdict"], "SKIPPED")
-
-        # Subsequent `synchronize` push is STILL scanned even though label remains on PR.
-        self.output_file.unlink()
-        with patch.dict(
-            os.environ,
-            self._base_env(EVENT_ACTION="synchronize", EVENT_HEAD_SHA=head_sha),
-            clear=False,
-        ), patch.object(prepare_context, "gh_api", return_value=pr_info):
-            self.assertEqual(prepare_context.main(), 0)
-        self.assertEqual(self._read_outputs()["auto_approve"], "false")
-        self.assertEqual(self._read_outputs()["should_run"], "true")
 
     def test_trusted_associations_and_bot_skip_scan_while_external_users_are_scanned(self):
         head_sha = self._create_pr_branch(
@@ -305,8 +299,10 @@ class PrepareContextTest(unittest.TestCase):
 
     def test_validators(self):
         self.assertTrue(scan_common.is_safe_repo_rel_path("src/test/foo.sh"))
+        self.assertTrue(scan_common.is_safe_repo_rel_path("packages/@types/node/index.d.ts"))
         self.assertFalse(scan_common.is_safe_repo_rel_path("../etc/passwd"))
         self.assertFalse(scan_common.is_safe_repo_rel_path(".git/config"))
+        self.assertFalse(scan_common.is_safe_repo_rel_path("foo@{1}/bar"))
         self.assertTrue(scan_common.is_valid_status_context("bazelci/security-scan"))
         self.assertFalse(scan_common.is_valid_status_context("bad\ncontext"))
         self.assertEqual(len(scan_common.truncate_status_description("x" * 200)), 140)

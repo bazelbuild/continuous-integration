@@ -150,7 +150,7 @@ def stage_pr_diff(base_sha, head_sha, stage_dir=pathlib.Path("gemini-artifacts/p
 
     records = iter_diff_tree_records(base_sha, head_sha)
     files_truncated = len(records) > MAX_SCANNED_FILES
-    status_map = {"A": "added", "D": "removed", "R": "renamed"}
+    status_map = {"A": "added", "D": "removed", "R": "renamed", "C": "copied", "T": "type_changed"}
 
     diff_pathspecs = []
     omitted_notes = []
@@ -310,7 +310,6 @@ def main():
     event_name = os.environ.get("EVENT_NAME", "").strip()
     event_action = os.environ.get("EVENT_ACTION", "").strip()
     event_label = os.environ.get("EVENT_LABEL", "").strip()
-    event_head_sha = os.environ.get("EVENT_HEAD_SHA", "").strip()
     run_id = os.environ.get("RUN_ID", "").strip()
     status_context = os.environ.get("STATUS_CONTEXT", DEFAULT_STATUS_CONTEXT).strip()
     bypass_label = os.environ.get("BYPASS_LABEL", DEFAULT_BYPASS_LABEL).strip()
@@ -354,12 +353,10 @@ def main():
 
     pr_info = gh_api(f"repos/{repo}/pulls/{pr_number}")
     pr_state = str(pr_info.get("state") or "").strip().lower()
-    is_draft = bool(pr_info.get("draft"))
-    is_manual = event_name == "workflow_dispatch" or is_labeled_bypass
-    if pr_state != "open" or (is_draft and not is_manual):
+    if pr_state != "open":
         return skip_run(
-            f"Skipping PR #{pr_number} (state={pr_state}, draft={is_draft}, event={event_name}).",
-            f"Skipped PR #{pr_number} (`state={pr_state}`, `draft={is_draft}`)",
+            f"Skipping PR #{pr_number} (state={pr_state}, event={event_name}).",
+            f"Skipped PR #{pr_number} (`state={pr_state}`)",
         )
 
     base_ref = str((pr_info.get("base") or {}).get("ref") or "").strip()
@@ -391,31 +388,13 @@ def main():
         "trusted_author": is_trusted,
     }
 
-    if is_labeled_bypass:
-        if not has_bypass_label:
-            return skip_run(
-                f"Skipping PR #{pr_number}: bypass label {bypass_label!r} was removed.",
-                f"Skipped PR #{pr_number} (bypass label `{bypass_label}` was removed)",
-            )
-        if not SHA_RE.fullmatch(event_head_sha) or event_head_sha != head_sha:
-            return skip_run(
-                f"Refusing label bypass on PR #{pr_number}: head SHA mismatch "
-                f"(event={event_head_sha[:10]}, live={head_sha[:10]}).",
-                f"Skipped label bypass on PR #{pr_number} (PR head changed after labeling)",
-            )
-        _write_context({**base_meta, "head_sha": event_head_sha, "bypass_reason": "label"})
-        write_github_output(
-            {
-                "should_run": "false",
-                "auto_approve": "true",
-                "missing_api_key": "false",
-                "verdict": "BYPASSED",
-                "pr_number": pr_number,
-            }
+    if is_labeled_bypass and not has_bypass_label:
+        return skip_run(
+            f"Skipping PR #{pr_number}: bypass label {bypass_label!r} was removed.",
+            f"Skipped PR #{pr_number} (bypass label `{bypass_label}` was removed)",
         )
-        return 0
 
-    if event_name == "workflow_dispatch" and has_bypass_label:
+    if has_bypass_label:
         _write_context({**base_meta, "bypass_reason": "label"})
         write_github_output(
             {

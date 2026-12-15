@@ -929,6 +929,21 @@ class InitialSteps(unittest.TestCase):
         self.assertEqual(mock_get.call_count, 2)
         self.assertEqual(mock_get.call_args_list[0][1]["headers"]["Authorization"], "Bearer tok")
 
+    def test_fetch_github_commit_status_auth_and_rate_limit_errors(self):
+        unauth = mock.MagicMock(status_code=401, headers={})
+        with mock.patch.object(bazelci.requests, "get", return_value=unauth):
+            state, desc, _ = bazelci.fetch_github_commit_status(
+                "bazelbuild/bazel", "a" * 40, github_token="bad"
+            )
+        self.assertEqual(state, "error")
+        self.assertIn("401", desc)
+
+        rate_limited = mock.MagicMock(status_code=403, headers={"X-RateLimit-Remaining": "0"})
+        with mock.patch.object(bazelci.requests, "get", return_value=rate_limited):
+            state, desc, _ = bazelci.fetch_github_commit_status("bazelbuild/bazel", "a" * 40)
+        self.assertEqual(state, "transient_error")
+        self.assertIn("rate limit", desc)
+
     def test_pr_security_scan_skipped_for_non_pr_builds(self):
         with mock.patch.dict(
             os.environ,

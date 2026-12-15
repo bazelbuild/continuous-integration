@@ -69,7 +69,7 @@ def is_safe_repo_rel_path(path):
         return False
     if path.startswith(("/", "-", ":")) or path.endswith("/"):
         return False
-    return all(part and part not in (".", "..", ".git") and not part.startswith("@") for part in path.split("/"))
+    return all(part and part not in (".", "..", ".git") for part in path.split("/"))
 
 
 def sanitize_untrusted_str(value, max_len=200):

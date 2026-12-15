@@ -3975,6 +3975,10 @@ def fetch_github_commit_status(repo_slug, commit_sha, github_token=""):
             return "transient_error", f"GitHub API request failed: {ex}", ""
         if resp.status_code == 404:
             return "not_found", f"Commit {commit_sha[:10]} not found on {repo_slug}", ""
+        if resp.status_code == 401:
+            return "error", "GitHub API authentication failed (HTTP 401)", ""
+        if resp.status_code == 403 and resp.headers.get("X-RateLimit-Remaining") == "0":
+            return "transient_error", "GitHub API rate limit exceeded (HTTP 403)", ""
         if resp.status_code != 200:
             return "transient_error", f"GitHub API returned HTTP {resp.status_code}", ""
         try:

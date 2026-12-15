@@ -13,7 +13,7 @@ inputs:
     required: false
     default: 'bazelci/security-scan'
   bypass_label:
-    description: 'Label that a reviewer can manually add to skip scanning for the current commit SHA (empty string disables; never added automatically)'
+    description: 'Label that a reviewer can manually add to mark a PR as trusted and skip scanning (empty string disables; never added automatically)'
     required: false
     default: 'presubmit-auto-run'
   gemini_api_key:
@@ -46,7 +46,6 @@ runs:
         EVENT_NAME: ${{ github.event_name }}
         EVENT_ACTION: ${{ github.event.action }}
         EVENT_LABEL: ${{ github.event.label.name }}
-        EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         RUN_ID: ${{ github.run_id }}
         PR_NUMBER: ${{ inputs.pr_number }}
         STATUS_CONTEXT: ${{ inputs.status_context }}
@@ -97,7 +96,7 @@ runs:
         TARBALL_FILE="$(mktemp "${RUNNER_TEMP:-/tmp}/agy.XXXXXX.tar.gz")"
         trap 'rm -f "${TARBALL_FILE}"' EXIT
 
-        curl -fsSL -o "${TARBALL_FILE}" "${AGY_TARBALL_URL}"
+        curl -fsSL --retry 3 --retry-delay 2 -o "${TARBALL_FILE}" "${AGY_TARBALL_URL}"
         echo "${AGY_TARBALL_SHA512}  ${TARBALL_FILE}" | sha512sum -c -
         tar -xzf "${TARBALL_FILE}" -C "${AGY_BIN_DIR}" antigravity
         mv "${AGY_BIN_DIR}/antigravity" "${AGY_BIN_DIR}/agy"

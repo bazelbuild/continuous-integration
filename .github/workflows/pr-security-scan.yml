@@ -14,7 +14,7 @@ on:
         type: string
         default: 'bazelci/security-scan'
       bypass_label:
-        description: 'Manual reviewer label that skips scanning for the current commit SHA (empty string disables)'
+        description: 'Manual reviewer label that marks a PR as trusted and skips scanning (empty string disables)'
         required: false
         type: string
         default: 'presubmit-auto-run'

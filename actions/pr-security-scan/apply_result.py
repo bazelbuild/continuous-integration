@@ -429,7 +429,13 @@ def main(argv=None):
         context, raw_verdict, confidence, findings, envelope=envelope
     )
 
-    live_state, live_head_sha, _ = get_live_pr_state(repo, pr_number)
+    try:
+        live_state, live_head_sha, _ = get_live_pr_state(repo, pr_number)
+    except Exception as exc:  # pylint: disable=broad-except
+        _fail_closed_on_error(
+            repo, pr_number, head_sha, status_context, run_url, f"❌ Failed to read live PR state (`{exc}`)"
+        )
+        return 1
     if live_state != "open":
         _record_outcome(f"⏭️ PR #{pr_number} is no longer open (`state={live_state}`)", "SKIPPED", status_context, "")
         return 0

@@ -278,6 +278,22 @@ class ApplyResultTest(unittest.TestCase):
             self.assertEqual(apply_result.main([]), 1)
         self.assertEqual(calls[-1][2]["state"], "error")
 
+        # Transient error reading live PR state fails closed to `error` instead of leaving `pending`.
+        calls.clear()
+        self._write_stdout({"verdict": "SAFE", "confidence": "HIGH", "summary": "ok", "findings": []})
+
+        def fail_pr_get(method, endpoint, payload=None):
+            calls.append((method, endpoint, payload))
+            if method == "GET":
+                return MagicMock(returncode=1, stdout="", stderr="502 Bad Gateway")
+            return _ok_proc("{}")
+
+        with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
+            apply_result, "gh_api_request", side_effect=fail_pr_get
+        ):
+            self.assertEqual(apply_result.main([]), 1)
+        self.assertEqual(calls[-1][2]["state"], "error")
+
 
 if __name__ == "__main__":
     unittest.main()
