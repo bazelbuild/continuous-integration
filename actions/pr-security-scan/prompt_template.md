@@ -22,7 +22,7 @@ You are running inside a read-only GitHub Actions analysis environment. A separa
 
 Key fields:
 - `repository`, `pull_request_number`, `base_ref`, `base_sha`, `head_sha`, `pr_title`, `pr_body`, `pr_author`.
-- `files_truncated`, `diff_truncated`, `has_unsafe_paths`: Completeness and safety indicators.
+- `files_truncated`, `diff_truncated`, `has_unsafe_paths`, `has_binary_files`, `has_submodule_changes`: Completeness and safety indicators.
 - `pr_diff_path`: Absolute path to the unified PR diff (`gemini-artifacts/pr/diff.patch`, with 10 lines of context per hunk).
 - `changed_files`: List of changed files with `path`, `status`, `old_mode`, `new_mode`, `is_symlink`, and `is_submodule`.
 

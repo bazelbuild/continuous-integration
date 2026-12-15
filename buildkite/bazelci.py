@@ -827,7 +827,7 @@ PRESUBMIT_AUTO_RUN_LABEL = PRESUBMIT_AUTO_RUN_LABELS
 PR_SECURITY_SCAN_CONTEXT = "bazelci/security-scan"
 PR_SECURITY_SCAN_TIMEOUT_SECONDS = 300
 PR_SECURITY_SCAN_POLL_INTERVAL_SECONDS = 10
-PR_SECURITY_SCAN_GITHUB_TOKEN_SECRET = "bazelci-github-readonly-token"
+PR_SECURITY_SCAN_GITHUB_TOKEN_SECRET = "bazel-skybot-github-readonly-token"
 PR_SECURITY_SCAN_MAX_PAGES = 10
 GITHUB_REPO_URL_RE = re.compile(
     r"^(?:https?://|git://|git@)github\.com[:/](?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$"
@@ -3985,7 +3985,11 @@ def fetch_github_commit_status(repo_slug, commit_sha, github_token=""):
             data = resp.json()
             if not isinstance(data, dict):
                 return "transient_error", "Unexpected JSON payload from GitHub API", ""
-            statuses = data.get("statuses") or []
+            statuses = data.get("statuses")
+            if statuses is None:
+                statuses = []
+            elif not isinstance(statuses, list):
+                return "transient_error", "Unexpected statuses field from GitHub API", ""
         except ValueError as ex:
             return "transient_error", f"Invalid JSON from GitHub API: {ex}", ""
 

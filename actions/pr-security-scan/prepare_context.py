@@ -153,8 +153,14 @@ def stage_pr_diff(base_sha, head_sha, stage_dir=pathlib.Path("gemini-artifacts/p
     omitted_notes = []
     changed_files = []
     has_unsafe_paths = False
+    has_submodule_changes = False
+    deleted_paths = set()
 
     for idx, (raw_fn, raw_prev, old_mode, new_mode, st_letter) in enumerate(records):
+        if st_letter == "D" or new_mode == "000000":
+            deleted_paths.add(raw_fn)
+        if new_mode == "160000":
+            has_submodule_changes = True
         is_safe = is_safe_repo_rel_path(raw_fn) and (
             not raw_prev or is_safe_repo_rel_path(raw_prev)
         )
@@ -189,7 +195,44 @@ def stage_pr_diff(base_sha, head_sha, stage_dir=pathlib.Path("gemini-artifacts/p
         )
 
     diff_body = ""
+    has_binary_files = False
     if diff_pathspecs:
+        unique_pathspecs = list(dict.fromkeys(diff_pathspecs))
+        fetch_env = _git_fetch_env()
+        numstat_res = run_git(
+            [
+                "--literal-pathspecs",
+                "diff",
+                "--numstat",
+                "-z",
+                "--no-renames",
+                "--no-ext-diff",
+                "--no-textconv",
+                base_sha,
+                head_sha,
+                "--",
+                *unique_pathspecs,
+            ],
+            env=fetch_env,
+        )
+        if numstat_res.returncode != 0:
+            raise RuntimeError(
+                f"git diff --numstat failed for {base_sha[:12]}..{head_sha[:12]} "
+                f"(exit {numstat_res.returncode}): {numstat_res.stderr.strip()}"
+            )
+        binary_paths = set()
+        for token in numstat_res.stdout.split("\0"):
+            if not token:
+                continue
+            parts = token.split("\t", 2)
+            if len(parts) == 3 and parts[0] == "-" and parts[1] == "-" and parts[2] not in deleted_paths:
+                binary_paths.add(parts[2])
+        if binary_paths:
+            has_binary_files = True
+            for entry in changed_files:
+                if entry["path"] in binary_paths:
+                    entry["is_binary"] = True
+
         diff_res = run_git(
             [
                 "--literal-pathspecs",
@@ -201,9 +244,9 @@ def stage_pr_diff(base_sha, head_sha, stage_dir=pathlib.Path("gemini-artifacts/p
                 base_sha,
                 head_sha,
                 "--",
-                *list(dict.fromkeys(diff_pathspecs)),
+                *unique_pathspecs,
             ],
-            env=_git_fetch_env(),
+            env=fetch_env,
         )
         if diff_res.returncode != 0:
             raise RuntimeError(
@@ -211,6 +254,9 @@ def stage_pr_diff(base_sha, head_sha, stage_dir=pathlib.Path("gemini-artifacts/p
                 f"(exit {diff_res.returncode}): {diff_res.stderr.strip()}"
             )
         diff_body = diff_res.stdout
+        if "\x00" in diff_body:
+            has_binary_files = True
+            diff_body = diff_body.replace("\x00", "\\x00")
 
     diff_truncated = False
     diff_bytes = diff_body.encode("utf-8", errors="replace")
@@ -228,7 +274,15 @@ def stage_pr_diff(base_sha, head_sha, stage_dir=pathlib.Path("gemini-artifacts/p
             + "\n"
         )
     diff_path.write_text(diff_body, encoding="utf-8")
-    return str(diff_path.resolve()), changed_files, files_truncated, diff_truncated, has_unsafe_paths
+    return (
+        str(diff_path.resolve()),
+        changed_files,
+        files_truncated,
+        diff_truncated,
+        has_unsafe_paths,
+        has_binary_files,
+        has_submodule_changes,
+    )
 
 
 def fetch_pr_refs(base_ref, base_sha, head_sha, pr_number):
@@ -427,46 +481,79 @@ def main():
         )
         return 0
 
-    fetch_pr_refs(base_ref, base_sha, head_sha, pr_number)
-    if not resolve_commit_sha(head_sha) or not resolve_commit_sha(base_sha):
-        raise RuntimeError(f"Could not resolve base ({base_sha}) or head ({head_sha}) commit locally")
+    try:
+        fetch_pr_refs(base_ref, base_sha, head_sha, pr_number)
+        if not resolve_commit_sha(head_sha) or not resolve_commit_sha(base_sha):
+            raise RuntimeError(f"Could not resolve base ({base_sha}) or head ({head_sha}) commit locally")
 
-    effective_base_sha = compute_effective_base_sha(base_sha, head_sha)
-    diff_path, changed_files, files_truncated, diff_truncated, has_unsafe_paths = stage_pr_diff(
-        effective_base_sha, head_sha
-    )
+        effective_base_sha = compute_effective_base_sha(base_sha, head_sha)
+        (
+            diff_path,
+            changed_files,
+            files_truncated,
+            diff_truncated,
+            has_unsafe_paths,
+            has_binary_files,
+            has_submodule_changes,
+        ) = stage_pr_diff(effective_base_sha, head_sha)
 
-    context_json_str = _write_context(
-        {
-            "repository": repo,
-            "pull_request_number": int(pr_number),
-            "head_sha": head_sha,
-            "run_id": run_id,
-            "status_context": status_context,
-            "bypass_label": bypass_label,
-            "pr_author": safe_author,
-            "pr_author_association": author_assoc,
-            "workspace_root": str(pathlib.Path.cwd().resolve()),
-            "base_ref": sanitize_untrusted_str(base_ref, max_len=120),
-            "base_sha": effective_base_sha,
-            "pr_title": sanitize_untrusted_str(pr_info.get("title") or "", max_len=250),
-            "pr_body": sanitize_untrusted_multiline(pr_info.get("body") or "", max_len=3000),
-            "files_truncated": files_truncated,
-            "diff_truncated": diff_truncated,
-            "has_unsafe_paths": has_unsafe_paths,
-            "pr_diff_path": diff_path,
-            "changed_files": changed_files,
-        }
-    )
-    render_scan_prompt(context_json_str)
-    set_commit_status(
-        repo,
-        head_sha,
-        state="pending",
-        context=status_context,
-        description="Running automated PR security scan...",
-        target_url=run_url,
-    )
+        context_json_str = _write_context(
+            {
+                "repository": repo,
+                "pull_request_number": int(pr_number),
+                "head_sha": head_sha,
+                "run_id": run_id,
+                "status_context": status_context,
+                "bypass_label": bypass_label,
+                "pr_author": safe_author,
+                "pr_author_association": author_assoc,
+                "workspace_root": str(pathlib.Path.cwd().resolve()),
+                "base_ref": sanitize_untrusted_str(base_ref, max_len=120),
+                "base_sha": effective_base_sha,
+                "pr_title": sanitize_untrusted_str(pr_info.get("title") or "", max_len=250),
+                "pr_body": sanitize_untrusted_multiline(pr_info.get("body") or "", max_len=3000),
+                "files_truncated": files_truncated,
+                "diff_truncated": diff_truncated,
+                "has_unsafe_paths": has_unsafe_paths,
+                "has_binary_files": has_binary_files,
+                "has_submodule_changes": has_submodule_changes,
+                "pr_diff_path": diff_path,
+                "changed_files": changed_files,
+            }
+        )
+        render_scan_prompt(context_json_str)
+        set_commit_status(
+            repo,
+            head_sha,
+            state="pending",
+            context=status_context,
+            description="Running automated PR security scan...",
+            target_url=run_url,
+        )
+    except Exception as exc:  # pylint: disable=broad-except
+        print(f"Error preparing security scan context for PR #{pr_number}: {exc}", file=sys.stderr)
+        try:
+            set_commit_status(
+                repo,
+                head_sha,
+                state="error",
+                context=status_context,
+                description="Failed to prepare PR security scan; manual review required",
+                target_url=run_url,
+            )
+        except Exception as status_exc:  # pylint: disable=broad-except
+            print(
+                f"Warning: could not publish error commit status on PR #{pr_number}: {status_exc}",
+                file=sys.stderr,
+            )
+        record_outcome(
+            f"❌ Failed to prepare PR #{pr_number} security scan (`{exc}`)",
+            "CONCERN",
+            status_context,
+            "error",
+            {"should_run": "false", "pr_number": pr_number},
+        )
+        return 1
     write_github_output({"should_run": "true", "pr_number": pr_number})
     return 0
 

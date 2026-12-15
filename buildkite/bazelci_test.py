@@ -951,6 +951,13 @@ class InitialSteps(unittest.TestCase):
         self.assertEqual(state, "transient_error")
         self.assertIn("Unexpected JSON", desc)
 
+        non_list_statuses = mock.MagicMock(status_code=200, headers={})
+        non_list_statuses.json.return_value = {"statuses": 123}
+        with mock.patch.object(bazelci.requests, "get", return_value=non_list_statuses):
+            state, desc, _ = bazelci.fetch_github_commit_status("bazelbuild/bazel", "a" * 40)
+        self.assertEqual(state, "transient_error")
+        self.assertIn("Unexpected statuses", desc)
+
     def test_pr_security_scan_skipped_for_non_pr_builds(self):
         with mock.patch.dict(
             os.environ,

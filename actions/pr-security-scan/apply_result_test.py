@@ -179,16 +179,22 @@ class ApplyResultTest(unittest.TestCase):
         self.assertEqual(norm[0]["severity"], "CRITICAL")
         self.assertEqual(norm[0]["explanation"], "(no explanation provided)")
 
-        # Guardrails override SAFE on denied_actions / truncation / LOW confidence / HIGH finding.
+        # Guardrails override SAFE on denied_actions / truncation / binary / submodule / LOW confidence / HIGH finding.
         verdict, reasons = apply_result.evaluate_guardrails(
-            {"has_unsafe_paths": True, "files_truncated": True, "diff_truncated": True},
+            {
+                "has_unsafe_paths": True,
+                "files_truncated": True,
+                "diff_truncated": True,
+                "has_binary_files": True,
+                "has_submodule_changes": True,
+            },
             "SAFE",
             "LOW",
             [{"severity": "HIGH", "category": "OTHER", "path": "x", "line": 0, "explanation": "y"}],
             envelope={"denied_actions": ["command(ls)"]},
         )
         self.assertEqual(verdict, "CONCERN")
-        self.assertEqual(len(reasons), 6)
+        self.assertEqual(len(reasons), 8)
 
         # CLI failure, missing stdout, and non-SUCCESS status all publish `error` and exit 1.
         calls = []

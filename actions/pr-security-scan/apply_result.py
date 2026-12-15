@@ -181,6 +181,10 @@ def evaluate_guardrails(context, raw_verdict, confidence, findings, *, envelope=
         reasons.append("PR changed file count exceeded the automated scan limit")
     if context.get("diff_truncated"):
         reasons.append("PR diff size exceeded the automated scan limit")
+    if context.get("has_binary_files"):
+        reasons.append("PR adds or modifies binary file(s) whose contents cannot be inspected as text")
+    if context.get("has_submodule_changes"):
+        reasons.append("PR adds or modifies git submodule pointer(s)")
     if isinstance(envelope, dict):
         denied = envelope.get("denied_actions")
         if isinstance(denied, list) and denied:
@@ -199,7 +203,8 @@ def evaluate_guardrails(context, raw_verdict, confidence, findings, *, envelope=
 
 def format_concern_comment(*, head_sha, status_context, bypass_label, summary, findings, guardrail_reasons):
     override_hint = (
-        f"unblock the build in Buildkite or add the `{bypass_label}` label"
+        f"unblock the build in Buildkite (and optionally add the `{bypass_label}` label "
+        "to pass the GitHub check and skip scanning on future commits)"
         if bypass_label
         else "unblock the build in Buildkite"
     )
