@@ -13,8 +13,13 @@ Add-Type -AssemblyName "System.IO.Compression.FileSystem"
 Write-Host "Creating build folder on PD-SSD..."
 Remove-Item "C:\b" -Recurse -Force -ErrorAction Ignore
 New-Item "C:\b" -ItemType "directory"
+Import-Module NTFSSecurity
+Add-NTFSAccess -Path "C:\b" -Account "b" -AccessRights FullControl
 if (Test-Path "c:\buildkite\bazeltest_repo_cache") {
   New-Item -ItemType Junction -Path "C:\b\bazeltest_repo_cache" -Target "c:\buildkite\bazeltest_repo_cache"
+}
+if (Test-Path "C:\temp") {
+  Add-NTFSAccess -Path "C:\temp" -Account "b" -AccessRights FullControl
 }
 
 ## Setup environment variables.

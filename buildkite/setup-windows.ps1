@@ -155,8 +155,14 @@ if (Get-Command choco -ErrorAction SilentlyContinue) {
             }
             Write-SerialLog "Bazel repository cache warm-up succeeded (exit 0), cache size: $cache_mb MB"
         }
-        Import-Module NTFSSecurity
-        Add-NTFSAccess -Path "C:\buildkite" -Account "b" -AccessRights FullControl
+    }
+    if (Get-LocalGroupMember -Group "Administrators" -Member "b" -ErrorAction SilentlyContinue) {
+        Remove-LocalGroupMember -Group "Administrators" -Member "b"
+    }
+    Import-Module NTFSSecurity
+    Add-NTFSAccess -Path "C:\buildkite" -Account "b" -AccessRights FullControl
+    if (Test-Path "C:\temp") {
+        Add-NTFSAccess -Path "C:\temp" -Account "b" -AccessRights FullControl
     }
     GCESysprep
     exit 0
@@ -464,8 +470,8 @@ $buildkite_username = "b"
 $buildkite_password = "Bu1ldk1t3"
 $buildkite_secure_password = ConvertTo-SecureString $buildkite_password -AsPlainText -Force
 New-LocalUser -Name $buildkite_username -Password $buildkite_secure_password -UserMayNotChangePassword
-Add-LocalGroupMember -Group "Administrators" -Member $buildkite_username
 Add-NTFSAccess -Path "C:\buildkite" -Account "b" -AccessRights FullControl
+Add-NTFSAccess -Path "C:\temp" -Account "b" -AccessRights FullControl
 
 ## Allow the Buildkite agent to store SSH host keys in this folder.
 Write-Host "Creating C:\buildkite\.ssh folder..."
