@@ -14,6 +14,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import sys
+
+if __name__ == "__main__" and not getattr(sys.flags, "safe_path", False):
+    # Exclude the untrusted repository checkout (script directory / CWD) from
+    # sys.path before importing stdlib or third-party modules (e.g. argparse,
+    # requests, yaml) so a PR cannot shadow imports during pipeline upload.
+    sys.path = [p for p in sys.path[1:] if p not in ("", ".")]
+
 import argparse
 import base64
 import codecs
@@ -38,7 +46,6 @@ import shutil
 import stat
 import statistics
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -1545,7 +1552,22 @@ def is_trueish(s):
 def collect_metrics_if_enabled(build_bep_path=None, test_bep_path=None):
     if is_trueish(os.environ.get("ENABLE_METRICS_COLLECTION", "false")):
         try:
-            from collect_metrics import collect_metrics_and_push_to_bigquery
+            collect_metrics_path = os.path.join(
+                os.path.dirname(os.path.abspath(__file__)), "collect_metrics.py"
+            )
+            if os.path.isfile(collect_metrics_path):
+                import importlib.util
+
+                spec = importlib.util.spec_from_file_location(
+                    "collect_metrics", collect_metrics_path
+                )
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                collect_metrics_and_push_to_bigquery = (
+                    module.collect_metrics_and_push_to_bigquery
+                )
+            else:
+                from collect_metrics import collect_metrics_and_push_to_bigquery
             collect_metrics_and_push_to_bigquery(build_bep_path=build_bep_path, test_bep_path=test_bep_path)
         except Exception as e:
             eprint(f"Failed to upload metrics: {e}")

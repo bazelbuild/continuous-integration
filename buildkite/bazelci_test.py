@@ -22,7 +22,9 @@ os.environ["BUILDKITE_PIPELINE_SLUG"] = "test"
 import bazelci
 import json
 import shlex
+import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -1055,6 +1057,22 @@ class InitialSteps(unittest.TestCase):
                 bazelci.create_initial_steps()
 
         mock_scan.assert_not_called()
+
+    def test_bazelci_cli_ignores_shadowing_modules_in_checkout(self):
+        bazelci_src = os.path.abspath(bazelci.__file__)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            shutil.copy2(bazelci_src, os.path.join(tmpdir, "bazelci.py"))
+            for poisoned in ("argparse.py", "requests.py", "yaml.py"):
+                with open(os.path.join(tmpdir, poisoned), "w", encoding="utf-8") as f:
+                    f.write("raise RuntimeError('poisoned import executed')\n")
+            res = subprocess.run(
+                [sys.executable, "bazelci.py", "--help"],
+                cwd=tmpdir,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
 
 class FetchCiScripts(unittest.TestCase):
     def test_curl_download_command(self):

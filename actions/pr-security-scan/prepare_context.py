@@ -97,6 +97,49 @@ def run_git(args, check=False, env=None):
     )
 
 
+def read_bounded_git_diff(args, max_bytes, env=None):
+    """Streams `git diff` output up to `max_bytes`, terminating early if exceeded."""
+    proc = subprocess.Popen(
+        ["git", "-c", "core.quotePath=false", *args],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    chunks = []
+    total = 0
+    truncated = False
+    try:
+        while True:
+            chunk = proc.stdout.read(min(65536, max_bytes + 1 - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > max_bytes:
+                truncated = True
+                break
+    finally:
+        if truncated:
+            proc.terminate()
+        stderr_bytes = proc.stderr.read() if not truncated else b""
+        proc.stdout.close()
+        proc.stderr.close()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+    if not truncated and proc.returncode != 0:
+        stderr_text = stderr_bytes.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"git diff failed (exit {proc.returncode}): {stderr_text}")
+    raw = b"".join(chunks)[:max_bytes]
+    has_nul = b"\x00" in raw
+    text = raw.decode("utf-8", errors="replace")
+    if has_nul:
+        text = text.replace("\x00", "\\x00")
+    return text, truncated, has_nul
+
+
 def resolve_commit_sha(sha):
     if not isinstance(sha, str) or not SHA_RE.fullmatch(sha.strip()):
         return None
@@ -195,6 +238,7 @@ def stage_pr_diff(base_sha, head_sha, stage_dir=pathlib.Path("gemini-artifacts/p
         )
 
     diff_body = ""
+    diff_truncated = False
     has_binary_files = False
     if diff_pathspecs:
         unique_pathspecs = list(dict.fromkeys(diff_pathspecs))
@@ -233,7 +277,7 @@ def stage_pr_diff(base_sha, head_sha, stage_dir=pathlib.Path("gemini-artifacts/p
                 if entry["path"] in binary_paths:
                     entry["is_binary"] = True
 
-        diff_res = run_git(
+        diff_body, diff_truncated, has_nul = read_bounded_git_diff(
             [
                 "--literal-pathspecs",
                 "diff",
@@ -246,26 +290,13 @@ def stage_pr_diff(base_sha, head_sha, stage_dir=pathlib.Path("gemini-artifacts/p
                 "--",
                 *unique_pathspecs,
             ],
+            MAX_DIFF_BYTES,
             env=fetch_env,
         )
-        if diff_res.returncode != 0:
-            raise RuntimeError(
-                f"git diff failed for {base_sha[:12]}..{head_sha[:12]} "
-                f"(exit {diff_res.returncode}): {diff_res.stderr.strip()}"
-            )
-        diff_body = diff_res.stdout
-        if "\x00" in diff_body:
+        if has_nul:
             has_binary_files = True
-            diff_body = diff_body.replace("\x00", "\\x00")
-
-    diff_truncated = False
-    diff_bytes = diff_body.encode("utf-8", errors="replace")
-    if len(diff_bytes) > MAX_DIFF_BYTES:
-        diff_truncated = True
-        diff_body = diff_bytes[:MAX_DIFF_BYTES].decode("utf-8", errors="ignore")
-        omitted_notes.append(
-            f"# Diff truncated at {MAX_DIFF_BYTES} bytes (original size: {len(diff_bytes)} bytes)."
-        )
+        if diff_truncated:
+            omitted_notes.append(f"# Diff truncated at {MAX_DIFF_BYTES} bytes.")
 
     if omitted_notes:
         diff_body = (
@@ -381,18 +412,15 @@ def main():
         write_github_output({"should_run": "false", "verdict": "SKIPPED", "commit_status": ""})
         return 0
 
-    is_labeled_bypass = (
-        event_name == "pull_request_target"
-        and event_action == "labeled"
-        and bool(bypass_label)
-        and event_label == bypass_label
-    )
-    if event_name == "pull_request_target" and event_action == "labeled" and not is_labeled_bypass:
+    is_label_event = event_name == "pull_request_target" and event_action in ("labeled", "unlabeled")
+    is_bypass_label_event = is_label_event and bool(bypass_label) and event_label == bypass_label
+    if is_label_event and not is_bypass_label_event:
         safe_lbl = sanitize_untrusted_str(event_label, max_len=60)
         return skip_run(
-            f"Skipping PR #{pr_number}: label {safe_lbl!r} is not bypass label {bypass_label!r}.",
-            f"Skipped PR #{pr_number} (label `{safe_lbl}` is not bypass label)",
+            f"Skipping PR #{pr_number}: {event_action} label {safe_lbl!r} is not bypass label {bypass_label!r}.",
+            f"Skipped PR #{pr_number} ({event_action} label `{safe_lbl}` is not bypass label)",
         )
+    is_labeled_bypass = is_bypass_label_event and event_action == "labeled"
 
     pr_info = gh_api_get(f"repos/{repo}/pulls/{pr_number}")
     pr_state = str(pr_info.get("state") or "").strip().lower()
@@ -482,6 +510,14 @@ def main():
         return 0
 
     try:
+        set_commit_status(
+            repo,
+            head_sha,
+            state="pending",
+            context=status_context,
+            description="Running automated PR security scan...",
+            target_url=run_url,
+        )
         fetch_pr_refs(base_ref, base_sha, head_sha, pr_number)
         if not resolve_commit_sha(head_sha) or not resolve_commit_sha(base_sha):
             raise RuntimeError(f"Could not resolve base ({base_sha}) or head ({head_sha}) commit locally")
@@ -522,14 +558,6 @@ def main():
             }
         )
         render_scan_prompt(context_json_str)
-        set_commit_status(
-            repo,
-            head_sha,
-            state="pending",
-            context=status_context,
-            description="Running automated PR security scan...",
-            target_url=run_url,
-        )
     except Exception as exc:  # pylint: disable=broad-except
         print(f"Error preparing security scan context for PR #{pr_number}: {exc}", file=sys.stderr)
         try:

@@ -112,12 +112,14 @@ class PrepareContextTest(unittest.TestCase):
         return fake_req, status_calls
 
     def test_skips_unrelated_labeled_and_closed_prs_but_scans_drafts(self):
-        with patch.dict(
-            os.environ, self._base_env(EVENT_ACTION="labeled", EVENT_LABEL="P2"), clear=False
-        ), patch.object(scan_common, "gh_api_request") as mock_api:
-            self.assertEqual(prepare_context.main(), 0)
-        mock_api.assert_not_called()
-        self.assertEqual(self._read_outputs()["verdict"], "SKIPPED")
+        for action in ("labeled", "unlabeled"):
+            self.output_file.unlink(missing_ok=True)
+            with patch.dict(
+                os.environ, self._base_env(EVENT_ACTION=action, EVENT_LABEL="P2"), clear=False
+            ), patch.object(scan_common, "gh_api_request") as mock_api:
+                self.assertEqual(prepare_context.main(), 0)
+            mock_api.assert_not_called()
+            self.assertEqual(self._read_outputs()["verdict"], "SKIPPED")
 
         # Closed PR is skipped without publishing commit status.
         self.output_file.unlink(missing_ok=True)
@@ -184,9 +186,21 @@ class PrepareContextTest(unittest.TestCase):
             self.assertEqual(out["commit_status"], "success")
             self.assertEqual([c["state"] for c in status_calls], ["success"])
 
+        # If bypass label is removed (`unlabeled`), rescan immediately instead of skipping.
+        pr_without_label = {**pr_info, "labels": []}
+        self.output_file.unlink(missing_ok=True)
+        fake_req, status_calls = self._mock_gh_api(pr_without_label)
+        with patch.dict(
+            os.environ,
+            self._base_env(EVENT_ACTION="unlabeled", EVENT_LABEL="presubmit-auto-run"),
+            clear=False,
+        ), patch.object(scan_common, "gh_api_request", side_effect=fake_req):
+            self.assertEqual(prepare_context.main(), 0)
+        self.assertEqual(self._read_outputs()["should_run"], "true")
+        self.assertEqual([c["state"] for c in status_calls], ["pending"])
+
         # If bypass label was removed before `labeled` event ran, skip without approving.
         self.output_file.unlink(missing_ok=True)
-        pr_without_label = {**pr_info, "labels": []}
         fake_req, status_calls = self._mock_gh_api(pr_without_label)
         with patch.dict(
             os.environ,
@@ -386,7 +400,7 @@ class PrepareContextTest(unittest.TestCase):
         ), patch.object(prepare_context, "run_git", side_effect=fail_diff):
             self.assertEqual(prepare_context.main(), 1)
         self.assertEqual(self._read_outputs()["should_run"], "false")
-        self.assertEqual([c["state"] for c in status_calls], ["error"])
+        self.assertEqual([c["state"] for c in status_calls], ["pending", "error"])
 
         # Unsafe paths, submodule additions, and file count truncation set flags.
         fake_records = [
@@ -398,6 +412,8 @@ class PrepareContextTest(unittest.TestCase):
             prepare_context, "iter_diff_tree_records", return_value=fake_records
         ), patch.object(
             prepare_context, "run_git", return_value=MagicMock(returncode=0, stdout="", stderr="")
+        ), patch.object(
+            prepare_context, "read_bounded_git_diff", return_value=("", False, False)
         ):
             _, _, files_truncated, _, has_unsafe_paths, _, has_submodule_changes = (
                 prepare_context.stage_pr_diff(self.base_sha, head_sha, stage_dir=self.root / "stage3")
