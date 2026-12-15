@@ -14,6 +14,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import sys
+
+if __name__ == "__main__" and not getattr(sys.flags, "safe_path", False):
+    # Exclude the untrusted repository checkout (script directory / CWD) from
+    # sys.path before importing stdlib or third-party modules (e.g. argparse,
+    # requests, yaml) so a PR cannot shadow imports during pipeline upload.
+    sys.path = [p for p in sys.path[1:] if p not in ("", ".")]
+
 import argparse
 import base64
 import codecs
@@ -38,7 +46,6 @@ import shutil
 import stat
 import statistics
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -824,6 +831,18 @@ DEFAULT_PRESUBMIT_CONFIG_PATH = ".bazelci/presubmit.yml"
 PRESUBMIT_AUTO_RUN_LABELS = {"presubmit-auto-run", "CI:run"}
 PRESUBMIT_AUTO_RUN_LABEL = PRESUBMIT_AUTO_RUN_LABELS
 
+PR_SECURITY_SCAN_CONTEXT = "bazelci/security-scan"
+PR_SECURITY_SCAN_TIMEOUT_SECONDS = 660
+PR_SECURITY_SCAN_POLL_INTERVAL_SECONDS = 10
+PR_SECURITY_SCAN_MAX_NOT_FOUND_RETRIES = 3
+PR_SECURITY_SCAN_GITHUB_TOKEN_SECRET = "bazel-skybot-github-readonly-token"
+PR_SECURITY_SCAN_MAX_PAGES = 10
+GITHUB_REPO_URL_RE = re.compile(
+    r"^(?:https?://|git://|git@)github\.com[:/](?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$"
+)
+HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+NEXT_LINK_RE = re.compile(r'<(?P<url>[^>]+)>;\s*rel="next"')
+
 KYTHE_DIR = "/usr/local/kythe"
 
 INDEX_UPLOAD_POLICY_ALWAYS = "Always"
@@ -1534,7 +1553,22 @@ def is_trueish(s):
 def collect_metrics_if_enabled(build_bep_path=None, test_bep_path=None):
     if is_trueish(os.environ.get("ENABLE_METRICS_COLLECTION", "false")):
         try:
-            from collect_metrics import collect_metrics_and_push_to_bigquery
+            collect_metrics_path = os.path.join(
+                os.path.dirname(os.path.abspath(__file__)), "collect_metrics.py"
+            )
+            if os.path.isfile(collect_metrics_path):
+                import importlib.util
+
+                spec = importlib.util.spec_from_file_location(
+                    "collect_metrics", collect_metrics_path
+                )
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                collect_metrics_and_push_to_bigquery = (
+                    module.collect_metrics_and_push_to_bigquery
+                )
+            else:
+                from collect_metrics import collect_metrics_and_push_to_bigquery
             collect_metrics_and_push_to_bigquery(build_bep_path=build_bep_path, test_bep_path=test_bep_path)
         except Exception as e:
             eprint(f"Failed to upload metrics: {e}")
@@ -1561,7 +1595,10 @@ def use_bazelisk_migrate():
 
 PROTECTED_ENV_VAR_PREFIXES = ("BUILDKITE_",)
 # BAZELCI_GITHUB_REF selects the ref used to fetch the CI scripts.
-PROTECTED_ENV_VARS = ("BAZELCI_GITHUB_REF",)
+PROTECTED_ENV_VARS = (
+    "BAZELCI_GITHUB_REF",
+    "BAZELCI_REQUIRE_PR_SECURITY_SCAN",
+)
 
 
 def apply_task_environment(task_env):
@@ -3893,15 +3930,241 @@ def print_project_pipeline(
     return pipeline_steps
 
 
+def require_pr_security_scan():
+    return is_trueish(os.environ.get("BAZELCI_REQUIRE_PR_SECURITY_SCAN"))
+
+
+def parse_github_repo_slug(repo_url):
+    match = GITHUB_REPO_URL_RE.fullmatch(str(repo_url or "").strip())
+    if not match:
+        return None
+    repo = match.group("repo")
+    return None if any(p in ("", ".", "..") for p in repo.split("/")) else repo
+
+
+def resolve_pr_commit_sha():
+    commit = (os.getenv("BUILDKITE_COMMIT") or "").strip()
+    if HEX_SHA_RE.fullmatch(commit):
+        return commit
+    try:
+        resolved = execute_command_and_get_output(
+            ["git", "rev-parse", "--verify", "HEAD"], print_output=False
+        ).strip()
+        return resolved if HEX_SHA_RE.fullmatch(resolved) else None
+    except Exception as ex:  # pylint: disable=broad-except
+        eprint(f"Warning: failed to resolve HEAD commit SHA: {ex}")
+        return None
+
+
+def get_pr_security_scan_github_token():
+    try:
+        return execute_command_and_get_output(
+            [
+                gcloud_command(),
+                "secrets",
+                "versions",
+                "access",
+                "latest",
+                f"--secret={PR_SECURITY_SCAN_GITHUB_TOKEN_SECRET}",
+                f"--project={CLOUD_PROJECT}",
+            ],
+            print_output=False,
+        ).strip()
+    except Exception as ex:  # pylint: disable=broad-except
+        eprint(
+            f"Warning: failed to read secret {PR_SECURITY_SCAN_GITHUB_TOKEN_SECRET!r}; "
+            f"using unauthenticated GitHub API: {ex}"
+        )
+        return ""
+
+
+def _parse_rate_limit_wait_seconds(headers):
+    retry_after = headers.get("Retry-After")
+    if retry_after is not None:
+        try:
+            return max(0.0, float(str(retry_after).strip()))
+        except ValueError:
+            pass
+    reset = headers.get("X-RateLimit-Reset")
+    if reset is not None:
+        try:
+            return max(0.0, float(str(reset).strip()) - time.time())
+        except ValueError:
+            pass
+    return None
+
+
+def fetch_github_commit_status(repo_slug, commit_sha, github_token="", max_wait_seconds=None):
+    """Returns `(state, description, target_url)` for `PR_SECURITY_SCAN_CONTEXT` on `commit_sha`."""
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "bazelci-security-scan-gate",
+    }
+    if github_token:
+        headers["Authorization"] = f"Bearer {github_token}"
+
+    next_url = f"https://api.github.com/repos/{repo_slug}/commits/{commit_sha}/status?per_page=100"
+    for _ in range(PR_SECURITY_SCAN_MAX_PAGES):
+        if not next_url.startswith("https://api.github.com/"):
+            return "transient_error", "Unexpected GitHub pagination URL", ""
+        try:
+            resp = requests.get(next_url, headers=headers, timeout=15)
+        except requests.RequestException as ex:
+            return "transient_error", f"GitHub API request failed: {ex}", ""
+        if resp.status_code == 404:
+            return "not_found", f"Commit {commit_sha[:10]} not found on {repo_slug}", ""
+        if resp.status_code == 401:
+            return "error", "GitHub API authentication failed (HTTP 401)", ""
+        if resp.status_code == 403:
+            is_rate_limit = (
+                resp.headers.get("X-RateLimit-Remaining") == "0"
+                or "Retry-After" in resp.headers
+            )
+            if not is_rate_limit:
+                return "error", "GitHub API access forbidden (HTTP 403)", ""
+            retry_after_s = _parse_rate_limit_wait_seconds(resp.headers)
+            if (
+                retry_after_s is not None
+                and max_wait_seconds is not None
+                and retry_after_s > max_wait_seconds
+            ):
+                return (
+                    "error",
+                    f"GitHub API rate limit exceeded (HTTP 403; resets in {int(retry_after_s)}s)",
+                    "",
+                )
+            return "transient_error", "GitHub API rate limit exceeded (HTTP 403)", ""
+        if resp.status_code != 200:
+            return "transient_error", f"GitHub API returned HTTP {resp.status_code}", ""
+        try:
+            data = resp.json()
+            if not isinstance(data, dict):
+                return "transient_error", "Unexpected JSON payload from GitHub API", ""
+            statuses = data.get("statuses")
+            if statuses is None:
+                statuses = []
+            elif not isinstance(statuses, list):
+                return "transient_error", "Unexpected statuses field from GitHub API", ""
+        except ValueError as ex:
+            return "transient_error", f"Invalid JSON from GitHub API: {ex}", ""
+
+        for entry in statuses:
+            if isinstance(entry, dict) and entry.get("context") == PR_SECURITY_SCAN_CONTEXT:
+                state = str(entry.get("state") or "").strip().lower()
+                desc = str(entry.get("description") or "").strip()
+                target_url = str(entry.get("target_url") or "").strip()
+                if state in ("success", "failure", "error", "pending"):
+                    return state, desc, target_url
+                return "error", f"Unrecognized commit status state {state!r}", target_url
+
+        link_match = NEXT_LINK_RE.search(resp.headers.get("Link") or "")
+        if not link_match:
+            break
+        next_url = link_match.group("url")
+    return "missing", f"Status context '{PR_SECURITY_SCAN_CONTEXT}' not yet reported", ""
+
+
+def wait_for_pr_security_scan_status(
+    repo_slug,
+    commit_sha,
+    timeout_seconds=None,
+    poll_interval_seconds=None,
+    github_token="",
+):
+    """Polls GitHub commit status until terminal (`success`/`failure`/`error`/`not_found`) or timeout."""
+    if timeout_seconds is None:
+        timeout_seconds = PR_SECURITY_SCAN_TIMEOUT_SECONDS
+    if poll_interval_seconds is None:
+        poll_interval_seconds = PR_SECURITY_SCAN_POLL_INTERVAL_SECONDS
+    deadline = time.monotonic() + max(0.0, float(timeout_seconds))
+    poll_interval = max(1.0, float(poll_interval_seconds))
+    not_found_retries = 0
+    while True:
+        state, desc, target_url = fetch_github_commit_status(
+            repo_slug,
+            commit_sha,
+            github_token=github_token,
+            max_wait_seconds=max(0.0, deadline - time.monotonic()),
+        )
+        if state == "not_found" and not_found_retries < PR_SECURITY_SCAN_MAX_NOT_FOUND_RETRIES:
+            not_found_retries += 1
+        elif state in ("success", "failure", "error", "not_found"):
+            eprint(
+                f"PR security scan ({PR_SECURITY_SCAN_CONTEXT}) returned {state} for "
+                f"{repo_slug}@{commit_sha[:10]}" + (f": {desc}" if desc else "")
+            )
+            return state, desc, target_url
+        else:
+            not_found_retries = 0
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            eprint(
+                f"Timed out waiting for PR security scan ({PR_SECURITY_SCAN_CONTEXT}) on "
+                f"{repo_slug}@{commit_sha[:10]} (last state={state}: {desc})"
+            )
+            return "timeout", desc or f"last state: {state}", target_url
+        sleep_s = min(poll_interval, remaining)
+        eprint(
+            f"Waiting for PR security scan ({PR_SECURITY_SCAN_CONTEXT}) on "
+            f"{repo_slug}@{commit_sha[:10]} (state={state}; retrying in {sleep_s:.0f}s)..."
+        )
+        time.sleep(sleep_s)
+
+
+def create_pr_security_scan_block_step():
+    """Returns a Buildkite block step unless `PR_SECURITY_SCAN_CONTEXT` is `success`."""
+    repo_slug = parse_github_repo_slug(os.getenv("BUILDKITE_REPO", ""))
+    commit_sha = resolve_pr_commit_sha() if repo_slug else None
+    if not repo_slug or not commit_sha:
+        return {
+            "key": "pr-security-scan",
+            "block": (
+                f":shield: PR security scan ({PR_SECURITY_SCAN_CONTEXT}) could not verify "
+                "repository or commit SHA. Please review the PR before unblocking."
+            ),
+        }
+
+    state, desc, target_url = wait_for_pr_security_scan_status(
+        repo_slug, commit_sha, github_token=get_pr_security_scan_github_token()
+    )
+    if state == "success":
+        return None
+
+    reasons = {
+        "failure": "flagged security concerns",
+        "error": "reported an error",
+        "not_found": "could not find commit on GitHub",
+        "timeout": "did not finish in time",
+    }
+    step = {
+        "key": "pr-security-scan",
+        "block": (
+            f":shield: PR security scan ({PR_SECURITY_SCAN_CONTEXT}) "
+            f"{reasons.get(state, state)} for {commit_sha[:10]}. "
+            "Please review the PR before unblocking."
+        ),
+    }
+    prompt_parts = [p for p in (desc, f"Details: {target_url}" if target_url else "") if p]
+    if prompt_parts:
+        step["prompt"] = "\n".join(prompt_parts)
+    return step
+
+
 def create_initial_steps():
     steps = []
+    if THIS_IS_TRUSTED:
+        return steps
     default_branch = os.getenv("BUILDKITE_PIPELINE_DEFAULT_BRANCH")
-    if (
-        THIS_IS_TRUSTED
-        or os.getenv("BUILDKITE_BRANCH") == default_branch
-        or RELEASE_BRANCH_RE.fullmatch(os.getenv("BUILDKITE_BRANCH"))
-        or has_presubmit_auto_run_label()
+    branch = os.getenv("BUILDKITE_BRANCH")
+    if not is_pull_request() and (
+        branch == default_branch
+        or (branch and RELEASE_BRANCH_RE.fullmatch(branch))
     ):
+        return steps
+
+    pr_security_scan = require_pr_security_scan()
+    if not pr_security_scan and has_presubmit_auto_run_label():
         return steps
 
     real_cwd = os.path.realpath(os.getcwd())
@@ -3922,6 +4185,14 @@ def create_initial_steps():
             "changes are required, please file a PR in "
             "https://github.com/bazelbuild/continuous-integration."
         )
+
+    if pr_security_scan:
+        if is_pull_request():
+            security_block_step = create_pr_security_scan_block_step()
+            if security_block_step:
+                steps.append(security_block_step)
+        return steps
+
     modified_config_files = [f for f in modified_files if is_ci_config_file(f)]
 
     if os.getenv("BUILDKITE_PIPELINE_SLUG", "") == "bazel-central-registry":
