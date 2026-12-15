@@ -21,9 +21,7 @@ REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 PR_NUMBER_RE = re.compile(r"^[1-9]\d*$")
 SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 
-# OWNER and MEMBER represent repo owners and org members. Outside COLLABORATOR
-# includes read-only and triage-only collaborators and is intentionally excluded.
-TRUSTED_AUTHOR_ASSOCIATIONS = frozenset({"OWNER", "MEMBER"})
+TRUSTED_AUTHOR_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 TRUSTED_BOTS = frozenset({"bazel-io", "bazel-skybot"})
 
 DEFAULT_STATUS_CONTEXT = "bazelci/security-scan"

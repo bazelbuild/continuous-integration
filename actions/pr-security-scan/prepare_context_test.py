@@ -181,14 +181,16 @@ class PrepareContextTest(unittest.TestCase):
         self.assertEqual(self._read_outputs()["auto_approve"], "false")
         self.assertEqual(self._read_outputs()["should_run"], "true")
 
-    def test_trusted_member_and_bot_skip_scan_while_outside_collaborator_is_scanned(self):
+    def test_trusted_associations_and_bot_skip_scan_while_external_users_are_scanned(self):
         head_sha = self._create_pr_branch(
             "change", lambda: (self.root / "note.txt").write_text("hi\n", encoding="utf-8")
         )
         for user, assoc, expect_auto in (
             ("maintainer", "MEMBER", "true"),
+            ("collab-user", "COLLABORATOR", "true"),
             ("bazel-io", "NONE", "true"),
-            ("triage-user", "COLLABORATOR", "false"),
+            ("contributor", "CONTRIBUTOR", "false"),
+            ("new-user", "FIRST_TIME_CONTRIBUTOR", "false"),
         ):
             self.output_file.unlink(missing_ok=True)
             pr_info = {

@@ -3,9 +3,9 @@
 Scans untrusted GitHub pull requests for CI security risks before Bazel CI executes presubmit builds, and publishes a commit-SHA-bound GitHub commit status (default: `bazelci/security-scan`).
 
 - **Trusted authors** skip scanning and receive `success` immediately. `prepare_context.py` fetches the PR from GitHub's REST API (`GET /repos/{owner}/{repo}/pulls/{pr_number}`) and trusts the author only if:
-  - `author_association` is `OWNER` (repository owner) or `MEMBER` (organization member), or
+  - `author_association` is `OWNER` (repository owner), `MEMBER` (organization member), or `COLLABORATOR` (repository collaborator), or
   - `user.login` matches a built-in trusted bot (`bazel-io` or `bazel-skybot`).
-  - Outside collaborators (`COLLABORATOR`, which includes read-only and triage-only users), `CONTRIBUTOR`, `FIRST_TIME_CONTRIBUTOR`, and `NONE` are always scanned.
+  - `CONTRIBUTOR`, `FIRST_TIME_CONTRIBUTOR`, and `NONE` are always scanned.
 - **Manual reviewer bypass:** When a reviewer adds `bypass_label` (default: `presubmit-auto-run`), that exact commit SHA is marked `success` without scanning. Subsequent `synchronize` pushes by untrusted authors are still scanned. The action never adds or removes labels.
 - **Untrusted PRs:** Publishes `pending` while scanning, `success` when no security concerns are found, `failure` (plus a PR comment with findings) on concerns or fail-closed guardrails, and `error` on CLI or configuration failures.
 
