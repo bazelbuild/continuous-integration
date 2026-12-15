@@ -792,6 +792,8 @@ class InitialSteps(unittest.TestCase):
                 "REQUIRE_PR_SECURITY_SCAN": "true",
             },
         ), mock.patch.object(
+            bazelci, "get_pr_security_scan_github_token", return_value=""
+        ), mock.patch.object(
             bazelci,
             "fetch_github_commit_status",
             return_value=("success", "No CI security concerns found", "https://example.com/run"),
@@ -813,6 +815,8 @@ class InitialSteps(unittest.TestCase):
                 "BUILDKITE_PULL_REQUEST_LABELS": "presubmit-auto-run",
                 "REQUIRE_PR_SECURITY_SCAN": "true",
             },
+        ), mock.patch.object(
+            bazelci, "get_pr_security_scan_github_token", return_value=""
         ), mock.patch.object(
             bazelci,
             "fetch_github_commit_status",
@@ -863,6 +867,8 @@ class InitialSteps(unittest.TestCase):
             },
         ), mock.patch.object(
             bazelci, "PR_SECURITY_SCAN_TIMEOUT_SECONDS", 0
+        ), mock.patch.object(
+            bazelci, "get_pr_security_scan_github_token", return_value=""
         ), mock.patch.object(
             bazelci,
             "fetch_github_commit_status",
@@ -949,6 +955,8 @@ class InitialSteps(unittest.TestCase):
                 "BUILDKITE_PULL_REQUEST_LABELS": "",
                 "REQUIRE_PR_SECURITY_SCAN": "true",
             },
+        ), mock.patch.object(
+            bazelci, "get_pr_security_scan_github_token", return_value=""
         ), mock.patch.object(
             bazelci,
             "fetch_github_commit_status",

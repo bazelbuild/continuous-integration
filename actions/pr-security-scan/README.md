@@ -61,7 +61,8 @@ Enable commit-status gating per pipeline via Buildkite Terraform `envs`:
 
 ```hcl
 envs = {
-  REQUIRE_PR_SECURITY_SCAN             = "true"
-  PR_SECURITY_SCAN_GITHUB_TOKEN_SECRET = "bazelci-github-readonly-token" # Optional public-read PAT in Secret Manager (5,000 req/hr)
+  REQUIRE_PR_SECURITY_SCAN = "true"
 }
 ```
+
+To raise the GitHub API rate limit from 60 to 5,000 requests/hour, store a public-read GitHub PAT (e.g. from `bazel-skybot`) in GCP Secret Manager under the fixed secret name `bazelci-github-readonly-token` in `bazel-untrusted`. If the secret is absent, `bazelci.py` falls back to unauthenticated requests.

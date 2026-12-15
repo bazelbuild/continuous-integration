@@ -827,11 +827,11 @@ PRESUBMIT_AUTO_RUN_LABEL = PRESUBMIT_AUTO_RUN_LABELS
 PR_SECURITY_SCAN_CONTEXT = "bazelci/security-scan"
 PR_SECURITY_SCAN_TIMEOUT_SECONDS = 300
 PR_SECURITY_SCAN_POLL_INTERVAL_SECONDS = 10
+PR_SECURITY_SCAN_GITHUB_TOKEN_SECRET = "bazelci-github-readonly-token"
 GITHUB_REPO_URL_RE = re.compile(
     r"^(?:https?://|git://|git@)github\.com[:/](?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$"
 )
 HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
-GCP_SECRET_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,255}$")
 
 KYTHE_DIR = "/usr/local/kythe"
 
@@ -1573,7 +1573,6 @@ PROTECTED_ENV_VAR_PREFIXES = ("BUILDKITE_",)
 PROTECTED_ENV_VARS = (
     "BAZELCI_GITHUB_REF",
     "REQUIRE_PR_SECURITY_SCAN",
-    "PR_SECURITY_SCAN_GITHUB_TOKEN_SECRET",
 )
 
 
@@ -3933,9 +3932,6 @@ def resolve_pr_commit_sha():
 
 
 def get_pr_security_scan_github_token():
-    secret_name = (os.getenv("PR_SECURITY_SCAN_GITHUB_TOKEN_SECRET") or "").strip()
-    if not secret_name or not GCP_SECRET_NAME_RE.fullmatch(secret_name):
-        return ""
     try:
         return execute_command_and_get_output(
             [
@@ -3944,13 +3940,16 @@ def get_pr_security_scan_github_token():
                 "versions",
                 "access",
                 "latest",
-                f"--secret={secret_name}",
+                f"--secret={PR_SECURITY_SCAN_GITHUB_TOKEN_SECRET}",
                 f"--project={CLOUD_PROJECT}",
             ],
             print_output=False,
         ).strip()
     except Exception as ex:  # pylint: disable=broad-except
-        eprint(f"Warning: failed to read secret {secret_name!r}; using unauthenticated GitHub API: {ex}")
+        eprint(
+            f"Warning: failed to read secret {PR_SECURITY_SCAN_GITHUB_TOKEN_SECRET!r}; "
+            f"using unauthenticated GitHub API: {ex}"
+        )
         return ""
 
 
