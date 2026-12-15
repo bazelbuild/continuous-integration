@@ -120,3 +120,24 @@ jobs:
 | :--- | :--- |
 | `verdict` | `SAFE`, `CONCERN`, `TRUSTED`, `BYPASSED`, or `SKIPPED`. |
 | `commit_status` | `success`, `failure`, `error`, or empty when skipped. |
+
+## Enabling the Gate in Bazel CI (`bazelci.py`)
+
+Once a repository enables the workflow above, enable commit-status gating on its Buildkite pipeline via Terraform `envs`:
+
+```hcl
+envs = {
+  REQUIRE_PR_SECURITY_SCAN              = "true"
+  PR_SECURITY_SCAN_GITHUB_TOKEN_SECRET  = "bazelci-github-readonly-token" # Optional GCP Secret Manager secret (public-read PAT for 5,000 req/hr)
+}
+```
+
+Optional environment variables in `bazelci.py`:
+
+| Env var | Default | Description |
+| :--- | :--- | :--- |
+| `REQUIRE_PR_SECURITY_SCAN` | `false` | Enables polling and blocking on the PR commit status before uploading build/test steps. |
+| `PR_SECURITY_SCAN_CONTEXT` | `bazelci/security-scan` | Commit status context to verify on `BUILDKITE_COMMIT`. |
+| `PR_SECURITY_SCAN_TIMEOUT_SECONDS` | `300` | Max seconds to wait while the scan status is `pending` or not yet posted. |
+| `PR_SECURITY_SCAN_POLL_INTERVAL_SECONDS` | `10` | Polling interval in seconds. |
+| `PR_SECURITY_SCAN_GITHUB_TOKEN_SECRET` | `''` | Optional GCP Secret Manager secret name (in `CLOUD_PROJECT`) holding a read-only public-access GitHub PAT to raise the API rate limit from 60 to 5,000 req/hr. |
