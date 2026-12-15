@@ -89,7 +89,9 @@ resource "buildkite_pipeline" "bazel-bazel-examples" {
   repository     = "https://github.com/bazelbuild/examples.git"
   default_branch = "main"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {},
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    },
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
