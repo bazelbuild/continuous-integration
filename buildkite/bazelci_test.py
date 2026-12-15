@@ -825,7 +825,7 @@ class InitialSteps(unittest.TestCase):
                 "Security concern(s) detected; manual review required",
                 "https://github.com/bazelbuild/bazel/pull/33430#issuecomment-1",
             ),
-        ):
+        ), mock.patch.object(bazelci, "get_modified_files", return_value=["src/Foo.java"]):
             steps = bazelci.create_initial_steps()
 
         self.assertEqual(len(steps), 1)
@@ -975,6 +975,57 @@ class InitialSteps(unittest.TestCase):
 
         self.assertEqual(len(steps), 1)
         self.assertEqual(steps[0]["key"], "pr-security-scan")
+
+    def test_pr_security_scan_skips_modified_config_files_block(self):
+        sha = "1" * 40
+        with mock.patch.dict(
+            os.environ,
+            {
+                "BUILDKITE_BRANCH": "fork:feature",
+                "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "master",
+                "BUILDKITE_PULL_REQUEST": "33430",
+                "BUILDKITE_REPO": "https://github.com/bazelbuild/bazel.git",
+                "BUILDKITE_COMMIT": sha,
+                "BUILDKITE_PULL_REQUEST_LABELS": "",
+                "BAZELCI_REQUIRE_PR_SECURITY_SCAN": "true",
+            },
+        ), mock.patch.object(
+            bazelci, "get_pr_security_scan_github_token", return_value=""
+        ), mock.patch.object(
+            bazelci,
+            "fetch_github_commit_status",
+            return_value=("success", "No CI security concerns found", "https://example.com/run"),
+        ), mock.patch.object(
+            bazelci, "get_modified_files", return_value=[".bazelci/presubmit.yml"]
+        ):
+            steps = bazelci.create_initial_steps()
+
+        self.assertEqual(steps, [])
+
+    def test_pr_security_scan_still_disallows_buildkite_changes(self):
+        sha = "2" * 40
+        with mock.patch.dict(
+            os.environ,
+            {
+                "BUILDKITE_BRANCH": "fork:feature",
+                "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "master",
+                "BUILDKITE_PULL_REQUEST": "33430",
+                "BUILDKITE_REPO": "https://github.com/bazelbuild/bazel.git",
+                "BUILDKITE_COMMIT": sha,
+                "BUILDKITE_PULL_REQUEST_LABELS": "presubmit-auto-run",
+                "BAZELCI_REQUIRE_PR_SECURITY_SCAN": "true",
+            },
+        ), mock.patch.object(
+            bazelci, "create_pr_security_scan_block_step"
+        ) as mock_scan, mock.patch.object(
+            bazelci, "get_modified_files", return_value=[".buildkite/hooks/post-checkout"]
+        ):
+            with self.assertRaisesRegex(
+                bazelci.BuildkiteException, "continuous-integration"
+            ):
+                bazelci.create_initial_steps()
+
+        mock_scan.assert_not_called()
 
 class FetchCiScripts(unittest.TestCase):
     def test_curl_download_command(self):

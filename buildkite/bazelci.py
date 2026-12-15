@@ -4088,12 +4088,8 @@ def create_initial_steps():
     ):
         return steps
 
-    if require_pr_security_scan() and is_pull_request():
-        security_block_step = create_pr_security_scan_block_step()
-        if security_block_step:
-            steps.append(security_block_step)
-
-    if has_presubmit_auto_run_label():
+    pr_security_scan = require_pr_security_scan()
+    if not pr_security_scan and has_presubmit_auto_run_label():
         return steps
 
     real_cwd = os.path.realpath(os.getcwd())
@@ -4114,6 +4110,14 @@ def create_initial_steps():
             "changes are required, please file a PR in "
             "https://github.com/bazelbuild/continuous-integration."
         )
+
+    if pr_security_scan:
+        if is_pull_request():
+            security_block_step = create_pr_security_scan_block_step()
+            if security_block_step:
+                steps.append(security_block_step)
+        return steps
+
     modified_config_files = [f for f in modified_files if is_ci_config_file(f)]
 
     if os.getenv("BUILDKITE_PIPELINE_SLUG", "") == "bazel-central-registry":
@@ -4123,7 +4127,7 @@ def create_initial_steps():
             modified_config_files
         )
 
-    if modified_config_files and not steps:
+    if modified_config_files:
         steps.append(
             {
                 "block": "Please review changes to the following file(s) "
