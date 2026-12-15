@@ -6,7 +6,7 @@ Scans untrusted GitHub pull requests for CI security risks before Bazel CI execu
   - `author_association` is `OWNER` (repository owner), `MEMBER` (organization member), or `COLLABORATOR` (repository collaborator), or
   - `user.login` matches a built-in trusted bot (`bazel-io` or `bazel-skybot`).
   - `CONTRIBUTOR`, `FIRST_TIME_CONTRIBUTOR`, and `NONE` are always scanned.
-- **Manual reviewer bypass:** When a PR has `bypass_label` (default: `presubmit-auto-run`), the PR is treated as trusted and marked `success` without scanning. The action never adds or removes labels.
+- **Manual reviewer bypass:** When a PR has `bypass_label` (default: `presubmit-auto-run`), the PR is treated as trusted and marked `success` without scanning. The label stays active across later pushes to the same PR, so add it only for trusted contributors. For a one-off untrusted PR, unblock the build in Buildkite instead. The action never adds or removes labels.
 - **Untrusted PRs:** Publishes `pending` while scanning, `success` when no security concerns are found, `failure` (plus a PR comment with findings) on concerns or fail-closed guardrails, and `error` on CLI or configuration failures.
 
 ## Usage

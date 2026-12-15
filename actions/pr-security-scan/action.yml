@@ -52,7 +52,11 @@ runs:
         BYPASS_LABEL: ${{ inputs.bypass_label }}
       run: |-
         set -euo pipefail
-        python3 "${{ github.action_path }}/prepare_context.py"
+        STATE_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/pr-security-scan.XXXXXX")"
+        STAGE_DIR="$(mktemp -d "${PWD}/.pr-security-scan.XXXXXX")"
+        echo "state_dir=${STATE_DIR}" >> "${GITHUB_OUTPUT}"
+        echo "stage_dir=${STAGE_DIR}" >> "${GITHUB_OUTPUT}"
+        SCAN_STATE_DIR="${STATE_DIR}" SCAN_STAGE_DIR="${STAGE_DIR}" python3 "${{ github.action_path }}/prepare_context.py"
 
     - name: Install Antigravity CLI
       if: steps.prepare_context.outputs.should_run == 'true'
@@ -81,6 +85,7 @@ runs:
       shell: bash
       env:
         AGY_BIN: ${{ steps.install_agy.outputs.agy_bin }}
+        SCAN_STATE_DIR: ${{ steps.prepare_context.outputs.state_dir }}
         GEMINI_API_KEY: ${{ inputs.gemini_api_key }}
         GEMINI_MODEL: ${{ inputs.gemini_model }}
         AGY_CLI_NONINTERACTIVE_HEADLESS: '1'
@@ -96,7 +101,6 @@ runs:
           exit 0
         fi
 
-        mkdir -p gemini-artifacts
         python3 - "${SETTINGS_FILE}" <<'PY'
         import json, os, sys
         ws = os.path.realpath(os.getcwd())
@@ -135,13 +139,13 @@ runs:
           --model "${GEMINI_MODEL}" \
           --disable-slash-commands \
           --settings "${SETTINGS_FILE}" \
-          --log-file gemini-artifacts/cli.log \
-          < .gemini/prompt.md \
-          > gemini-artifacts/stdout.log \
-          2> gemini-artifacts/stderr.log; then
+          --log-file "${SCAN_STATE_DIR}/cli.log" \
+          < "${SCAN_STATE_DIR}/prompt.md" \
+          > "${SCAN_STATE_DIR}/stdout.log" \
+          2> "${SCAN_STATE_DIR}/stderr.log"; then
           echo "::error::Antigravity CLI exited with an error or timed out."
-          cat gemini-artifacts/stderr.log >&2 || true
-          tail -n 100 gemini-artifacts/cli.log >&2 || true
+          cat "${SCAN_STATE_DIR}/stderr.log" >&2 || true
+          tail -n 100 "${SCAN_STATE_DIR}/cli.log" >&2 || true
           echo "cli_failed=true" >> "${GITHUB_OUTPUT}"
           exit 0
         fi
@@ -153,6 +157,7 @@ runs:
       shell: bash
       env:
         GITHUB_TOKEN: ${{ inputs.github_token }}
+        SCAN_STATE_DIR: ${{ steps.prepare_context.outputs.state_dir }}
         CLI_FAILED: ${{ (steps.install_agy.outcome != 'success' || steps.gemini_security_scan.outcome != 'success' || steps.gemini_security_scan.outputs.cli_failed != 'false') && 'true' || 'false' }}
       run: |-
         set -euo pipefail
@@ -163,8 +168,11 @@ runs:
       shell: bash
       env:
         AGY_BIN_DIR: ${{ steps.install_agy.outputs.agy_bin_dir }}
+        SCAN_STATE_DIR: ${{ steps.prepare_context.outputs.state_dir }}
+        SCAN_STAGE_DIR: ${{ steps.prepare_context.outputs.stage_dir }}
       run: |-
-        if [[ -n "${AGY_BIN_DIR}" ]]; then
-          rm -rf "${AGY_BIN_DIR}"
-        fi
-        rm -rf .gemini/context.json .gemini/prompt.md gemini-artifacts
+        for dir in "${AGY_BIN_DIR}" "${SCAN_STATE_DIR}" "${SCAN_STAGE_DIR}"; do
+          if [[ -n "${dir}" ]]; then
+            rm -rf "${dir}"
+          fi
+        done

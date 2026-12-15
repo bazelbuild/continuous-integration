@@ -854,6 +854,34 @@ class InitialSteps(unittest.TestCase):
         self.assertEqual(mock_fetch.call_count, 3)
         self.assertEqual(mock_sleep.call_count, 2)
 
+    def test_pr_security_scan_retries_not_found_briefly(self):
+        sha = "c" * 40
+        responses = [
+            ("not_found", "not found", ""),
+            ("not_found", "not found", ""),
+            ("success", "Clean", ""),
+        ]
+        with mock.patch.object(
+            bazelci, "fetch_github_commit_status", side_effect=responses
+        ) as mock_fetch, mock.patch("time.sleep"):
+            state, _, _ = bazelci.wait_for_pr_security_scan_status(
+                "bazelbuild/bazel", sha, timeout_seconds=120, poll_interval_seconds=10
+            )
+        self.assertEqual(state, "success")
+        self.assertEqual(mock_fetch.call_count, 3)
+
+        always_404 = [("not_found", "not found", "")] * (
+            bazelci.PR_SECURITY_SCAN_MAX_NOT_FOUND_RETRIES + 2
+        )
+        with mock.patch.object(
+            bazelci, "fetch_github_commit_status", side_effect=always_404
+        ) as mock_fetch, mock.patch("time.sleep"):
+            state, _, _ = bazelci.wait_for_pr_security_scan_status(
+                "bazelbuild/bazel", sha, timeout_seconds=120, poll_interval_seconds=10
+            )
+        self.assertEqual(state, "not_found")
+        self.assertEqual(mock_fetch.call_count, bazelci.PR_SECURITY_SCAN_MAX_NOT_FOUND_RETRIES + 1)
+
     def test_pr_security_scan_times_out_and_blocks(self):
         sha = "d" * 40
         with mock.patch.dict(
@@ -945,6 +973,22 @@ class InitialSteps(unittest.TestCase):
             state, desc, _ = bazelci.fetch_github_commit_status("bazelbuild/bazel", "a" * 40)
         self.assertEqual(state, "transient_error")
         self.assertIn("rate limit", desc)
+
+        rate_limited_past_deadline = mock.MagicMock(
+            status_code=403, headers={"X-RateLimit-Remaining": "0", "Retry-After": "120"}
+        )
+        with mock.patch.object(bazelci.requests, "get", return_value=rate_limited_past_deadline):
+            state, desc, _ = bazelci.fetch_github_commit_status(
+                "bazelbuild/bazel", "a" * 40, max_wait_seconds=30
+            )
+        self.assertEqual(state, "error")
+        self.assertIn("resets in", desc)
+
+        forbidden = mock.MagicMock(status_code=403, headers={"X-RateLimit-Remaining": "4999"})
+        with mock.patch.object(bazelci.requests, "get", return_value=forbidden):
+            state, desc, _ = bazelci.fetch_github_commit_status("bazelbuild/bazel", "a" * 40)
+        self.assertEqual(state, "error")
+        self.assertIn("403", desc)
 
         non_dict = mock.MagicMock(status_code=200, headers={})
         non_dict.json.return_value = ["unexpected"]

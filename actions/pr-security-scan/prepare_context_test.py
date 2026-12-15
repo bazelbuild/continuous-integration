@@ -37,6 +37,8 @@ class PrepareContextTest(unittest.TestCase):
         os.chdir(self.root)
         self.output_file = self.root / "github_output.txt"
         self.summary_file = self.root / "github_summary.md"
+        self.state_dir = self.root / "scan-state"
+        self.stage_dir = self.root / ".pr-security-scan-stage"
         self._init_git_repo()
 
     def tearDown(self):
@@ -94,6 +96,8 @@ class PrepareContextTest(unittest.TestCase):
             "GEMINI_API_KEY_SET": "true",
             "GITHUB_OUTPUT": str(self.output_file),
             "GITHUB_STEP_SUMMARY": str(self.summary_file),
+            "SCAN_STATE_DIR": str(self.state_dir),
+            "SCAN_STAGE_DIR": str(self.stage_dir),
         }
         env.update(overrides)
         return env
@@ -276,7 +280,7 @@ class PrepareContextTest(unittest.TestCase):
             "body": "Test change",
             "base": {"ref": "master", "sha": self.base_sha},
             "head": {"sha": head_sha},
-            "user": {"login": "subediaman04-cmd"},
+            "user": {"login": "external-attacker"},
             "author_association": "NONE",
             "labels": [],
         }
@@ -289,7 +293,8 @@ class PrepareContextTest(unittest.TestCase):
         self.assertEqual([c["state"] for c in status_calls], ["pending"])
 
         self.assertEqual(self._git_out("rev-parse", "HEAD"), self.base_sha)
-        ctx = json.loads((self.root / ".gemini/context.json").read_text(encoding="utf-8"))
+        ctx = json.loads((self.state_dir / "context.json").read_text(encoding="utf-8"))
+        self.assertFalse((self.root / ".gemini/context.json").exists())
         self.assertFalse(ctx["files_truncated"])
         self.assertFalse(ctx["diff_truncated"])
         self.assertFalse(ctx["has_unsafe_paths"])
@@ -301,9 +306,9 @@ class PrepareContextTest(unittest.TestCase):
             "--sandbox_default_allow_network=true",
             pathlib.Path(ctx["pr_diff_path"]).read_text(encoding="utf-8"),
         )
-        prompt = (self.root / ".gemini/prompt.md").read_text(encoding="utf-8")
-        self.assertNotIn("@{.gemini/context.json}", prompt)
-        self.assertIn("subediaman04-cmd", prompt)
+        prompt = (self.state_dir / "prompt.md").read_text(encoding="utf-8")
+        self.assertNotIn("@{context.json}", prompt)
+        self.assertIn("external-attacker", prompt)
 
     def test_diff_truncation_binary_submodule_unsafe_paths_and_prepare_failure(self):
         head_sha = self._create_pr_branch(
@@ -402,25 +407,56 @@ class PrepareContextTest(unittest.TestCase):
         self.assertEqual(self._read_outputs()["should_run"], "false")
         self.assertEqual([c["state"] for c in status_calls], ["pending", "error"])
 
-        # Unsafe paths, submodule additions, and file count truncation set flags.
+        # Invalid UTF-8 diff body without NUL bytes triggers has_binary_files, while
+        # truncating a valid multi-byte UTF-8 sequence at MAX_DIFF_BYTES does not.
+        latin1_sha = self._create_pr_branch(
+            "latin1-file",
+            lambda: (self.root / "latin1.txt").write_bytes(b"caf\xe9 = 1\n"),
+        )
+        _, _, _, _, _, has_latin1_binary, _ = prepare_context.stage_pr_diff(
+            self.base_sha, latin1_sha, stage_dir=self.root / "stage_latin1"
+        )
+        self.assertTrue(has_latin1_binary)
+
+        utf8_sha = self._create_pr_branch(
+            "utf8-file",
+            lambda: (self.root / "utf8.txt").write_text("é" * 200 + "\n", encoding="utf-8"),
+        )
+        # Cut mid-sequence across a 2-byte UTF-8 character (`0xc3 0xa9`).
+        for cap in (200, 201):
+            with patch.object(prepare_context, "MAX_DIFF_BYTES", cap):
+                _, _, _, utf8_trunc, _, has_utf8_binary, _ = prepare_context.stage_pr_diff(
+                    self.base_sha, utf8_sha, stage_dir=self.root / f"stage_utf8_{cap}"
+                )
+            self.assertTrue(utf8_trunc)
+            self.assertFalse(has_utf8_binary)
+
+        # Unsafe paths, submodule additions, and file count truncation set flags and cap output.
         fake_records = [
             ("../escape.sh", "", "000000", "100644", "A"),
             ("submod", "", "000000", "160000", "A"),
             ("b.txt", "", "000000", "100644", "A"),
+            ("../escape2.sh", "", "000000", "100644", "A"),
+            ("../escape3.sh", "", "000000", "100644", "A"),
         ]
         with patch.object(prepare_context, "MAX_SCANNED_FILES", 2), patch.object(
+            prepare_context, "MAX_OMITTED_NOTES", 1
+        ), patch.object(
             prepare_context, "iter_diff_tree_records", return_value=fake_records
         ), patch.object(
             prepare_context, "run_git", return_value=MagicMock(returncode=0, stdout="", stderr="")
         ), patch.object(
             prepare_context, "read_bounded_git_diff", return_value=("", False, False)
         ):
-            _, _, files_truncated, _, has_unsafe_paths, _, has_submodule_changes = (
+            diff_p, changed_capped, files_truncated, _, has_unsafe_paths, _, has_submodule_changes = (
                 prepare_context.stage_pr_diff(self.base_sha, head_sha, stage_dir=self.root / "stage3")
             )
         self.assertTrue(files_truncated)
         self.assertTrue(has_unsafe_paths)
         self.assertTrue(has_submodule_changes)
+        self.assertEqual(len(changed_capped), 2)
+        diff_text = pathlib.Path(diff_p).read_text(encoding="utf-8")
+        self.assertIn("2 more unsafe path(s) omitted", diff_text)
 
     def test_validators(self):
         self.assertTrue(scan_common.is_safe_repo_rel_path("src/test/foo.sh"))

@@ -38,8 +38,8 @@ class ApplyResultTest(unittest.TestCase):
         self.root = pathlib.Path(self.tmp_dir.name)
         self.old_cwd = os.getcwd()
         os.chdir(self.root)
-        (self.root / ".gemini").mkdir()
-        (self.root / "gemini-artifacts").mkdir()
+        self.state_dir = self.root / "scan-state"
+        self.state_dir.mkdir()
         self.output_file = self.root / "github_output.txt"
         self.summary_file = self.root / "github_summary.md"
         self.head_sha = "a" * 40
@@ -65,13 +65,17 @@ class ApplyResultTest(unittest.TestCase):
             "has_unsafe_paths": False,
         }
         ctx.update(overrides)
-        (self.root / ".gemini/context.json").write_text(json.dumps(ctx), encoding="utf-8")
+        (self.state_dir / "context.json").write_text(json.dumps(ctx), encoding="utf-8")
 
-    def _write_stdout(self, payload, *, status="SUCCESS", denied_actions=None):
-        envelope = {"status": status, "structured_output": payload}
+    def _write_stdout(self, payload, *, status="SUCCESS", denied_actions=None, finished_reason=None):
+        envelope = {"structured_output": payload}
+        if status is not None:
+            envelope["status"] = status
         if denied_actions is not None:
             envelope["denied_actions"] = denied_actions
-        (self.root / "gemini-artifacts/stdout.log").write_text(json.dumps(envelope), encoding="utf-8")
+        if finished_reason is not None:
+            envelope["finished_reason"] = finished_reason
+        (self.state_dir / "stdout.log").write_text(json.dumps(envelope), encoding="utf-8")
 
     def _read_outputs(self):
         if not self.output_file.is_file():
@@ -85,6 +89,7 @@ class ApplyResultTest(unittest.TestCase):
     def _base_env(self, **overrides):
         env = {
             "CLI_FAILED": "false",
+            "SCAN_STATE_DIR": str(self.state_dir),
             "GITHUB_OUTPUT": str(self.output_file),
             "GITHUB_STEP_SUMMARY": str(self.summary_file),
         }
@@ -123,7 +128,7 @@ class ApplyResultTest(unittest.TestCase):
                         "category": "CREDENTIAL_EXFILTRATION",
                         "path": f"{self.root}/src/help_test.sh",
                         "line": 12,
-                        "explanation": "Reads [gcloud](file:///var/lib/buildkite) and pings @sec.",
+                        "explanation": "Reads [gcloud](file:///var/lib/buildkite), keeps `@rules_cc//a`, pings @sec, and `` @team `.",
                     }
                 ],
             }
@@ -137,6 +142,8 @@ class ApplyResultTest(unittest.TestCase):
         self.assertNotIn("file://", comment_body)
         self.assertIn("@\u200badmin", comment_body)
         self.assertIn("@\u200bsec", comment_body)
+        self.assertIn("@\u200bteam", comment_body)
+        self.assertIn("`@rules_cc//a`", comment_body)
         status_call = [c for c in calls if "/statuses/" in c[1]][0]
         self.assertEqual(status_call[2]["state"], "failure")
         self.assertEqual(status_call[2]["target_url"], "https://github.com/comment/100")
@@ -215,12 +222,22 @@ class ApplyResultTest(unittest.TestCase):
             self.assertEqual(apply_result.main(), 1)
         self.assertEqual(calls[-1][2]["state"], "error")
 
-        self._write_stdout({"verdict": "SAFE", "confidence": "HIGH", "summary": "ok", "findings": []}, status="MAX_TURNS")
-        with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
-            scan_common, "gh_api_request", side_effect=fake_req
+        for env_kwargs in (
+            {"status": "MAX_TURNS"},
+            {"status": ""},
+            {"status": None},
+            {"status": "SUCCESS", "finished_reason": "print_timeout"},
         ):
-            self.assertEqual(apply_result.main(), 1)
-        self.assertEqual(calls[-1][2]["state"], "error")
+            calls.clear()
+            self._write_stdout(
+                {"verdict": "SAFE", "confidence": "HIGH", "summary": "ok", "findings": []},
+                **env_kwargs,
+            )
+            with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
+                scan_common, "gh_api_request", side_effect=fake_req
+            ):
+                self.assertEqual(apply_result.main(), 1)
+            self.assertEqual(calls[-1][2]["state"], "error")
 
         # Malformed scan results (non-list findings or missing required fields) fail closed to `error`.
         for malformed in (

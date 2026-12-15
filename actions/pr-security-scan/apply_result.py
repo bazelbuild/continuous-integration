@@ -48,7 +48,8 @@ MAX_COMMENT_CHARS = 60000
 
 FILE_LINK_RE = re.compile(r"\[([^\]]+)\]\(file://[^)]+\)")
 MARKDOWN_CODE_SPAN_RE = re.compile(
-    r"((?:^|\n)[ \t]*`{3,}.*?\n[ \t]*`{3,}|(?:^|\n)[ \t]*~{3,}.*?\n[ \t]*~{3,}|`+[^`]*`+)",
+    r"(?:^|\n)[ \t]*(?P<fence>`{3,}|~{3,})[^\n]*\n.*?\n[ \t]*(?P=fence)[ \t]*(?=\n|$)"
+    r"|(?<!`)(?P<ticks>`+)(?!`).+?(?<!`)(?P=ticks)(?!`)",
     re.DOTALL,
 )
 BARE_AT_MENTION_RE = re.compile(r"(?<![A-Za-z0-9_.\-/])@(?=[A-Za-z0-9])")
@@ -86,10 +87,14 @@ def sanitize_markdown(text, *, max_len=0):
     if "file://" in cleaned:
         cleaned = FILE_LINK_RE.sub(lambda m: f"`{m.group(1).strip('`')}`", cleaned)
     if "@" in cleaned:
-        parts = MARKDOWN_CODE_SPAN_RE.split(cleaned)
-        for idx in range(0, len(parts), 2):
-            parts[idx] = BARE_AT_MENTION_RE.sub("@\u200b", parts[idx])
-        cleaned = "".join(parts)
+        out = []
+        last = 0
+        for match in MARKDOWN_CODE_SPAN_RE.finditer(cleaned):
+            out.append(BARE_AT_MENTION_RE.sub("@\u200b", cleaned[last : match.start()]))
+            out.append(match.group(0))
+            last = match.end()
+        out.append(BARE_AT_MENTION_RE.sub("@\u200b", cleaned[last:]))
+        cleaned = "".join(out)
     if max_len > 0 and len(cleaned) > max_len:
         return cleaned[: max_len - 3].rstrip() + "..."
     return cleaned
@@ -107,18 +112,27 @@ def _validate_scan_data(data):
     return data
 
 
+def _state_dir():
+    return pathlib.Path(os.environ.get("SCAN_STATE_DIR") or ".pr-security-scan-state")
+
+
 def load_gemini_output():
-    """Loads `(scan_data_dict, envelope_dict)` from `gemini-artifacts/stdout.log`."""
-    raw = pathlib.Path("gemini-artifacts/stdout.log").read_text(encoding="utf-8", errors="replace").strip()
+    """Loads `(scan_data_dict, envelope_dict)` from `stdout.log` in the scan state directory."""
+    stdout_path = _state_dir() / "stdout.log"
+    raw = stdout_path.read_text(encoding="utf-8", errors="replace").strip()
     if not raw:
-        raise ValueError("gemini-artifacts/stdout.log is empty")
+        raise ValueError("stdout.log is empty")
     envelope = json.loads(raw, strict=False)
     if not isinstance(envelope, dict):
         raise ValueError("Antigravity CLI output is not a JSON object")
 
     cli_status = str(envelope.get("status") or "").strip().upper()
-    if cli_status and cli_status not in ALLOWED_CLI_STATUSES:
+    if cli_status not in ALLOWED_CLI_STATUSES:
         raise ValueError(f"Antigravity CLI reported non-success status {cli_status!r}")
+
+    finished_reason = str(envelope.get("finished_reason") or "").strip()
+    if finished_reason:
+        raise ValueError(f"Antigravity CLI stopped early (finished_reason={finished_reason!r})")
 
     if "structured_output" in envelope and envelope["structured_output"] is not None:
         return _validate_scan_data(envelope["structured_output"]), envelope
@@ -212,8 +226,8 @@ def evaluate_guardrails(context, raw_verdict, confidence, findings, *, envelope=
 
 def format_concern_comment(*, head_sha, status_context, bypass_label, summary, findings, guardrail_reasons):
     override_hint = (
-        f"unblock the build in Buildkite (and optionally add the `{bypass_label}` label "
-        "to pass the GitHub check and skip scanning on future commits)"
+        f"unblock the build in Buildkite for this commit only, or add the `{bypass_label}` label "
+        "for trusted contributors to pass the GitHub check and skip scanning on future commits"
         if bypass_label
         else "unblock the build in Buildkite"
     )
@@ -246,7 +260,7 @@ def format_concern_comment(*, head_sha, status_context, bypass_label, summary, f
 
 
 def _load_validated_context():
-    context = json.loads(pathlib.Path(".gemini/context.json").read_text(encoding="utf-8"))
+    context = json.loads((_state_dir() / "context.json").read_text(encoding="utf-8"))
     repo = str(context.get("repository") or "").strip()
     pr_number = int(context["pull_request_number"])
     head_sha = str(context.get("head_sha") or "").strip()

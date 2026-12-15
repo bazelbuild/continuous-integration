@@ -832,8 +832,9 @@ PRESUBMIT_AUTO_RUN_LABELS = {"presubmit-auto-run", "CI:run"}
 PRESUBMIT_AUTO_RUN_LABEL = PRESUBMIT_AUTO_RUN_LABELS
 
 PR_SECURITY_SCAN_CONTEXT = "bazelci/security-scan"
-PR_SECURITY_SCAN_TIMEOUT_SECONDS = 300
+PR_SECURITY_SCAN_TIMEOUT_SECONDS = 660
 PR_SECURITY_SCAN_POLL_INTERVAL_SECONDS = 10
+PR_SECURITY_SCAN_MAX_NOT_FOUND_RETRIES = 3
 PR_SECURITY_SCAN_GITHUB_TOKEN_SECRET = "bazel-skybot-github-readonly-token"
 PR_SECURITY_SCAN_MAX_PAGES = 10
 GITHUB_REPO_URL_RE = re.compile(
@@ -3977,7 +3978,23 @@ def get_pr_security_scan_github_token():
         return ""
 
 
-def fetch_github_commit_status(repo_slug, commit_sha, github_token=""):
+def _parse_rate_limit_wait_seconds(headers):
+    retry_after = headers.get("Retry-After")
+    if retry_after is not None:
+        try:
+            return max(0.0, float(str(retry_after).strip()))
+        except ValueError:
+            pass
+    reset = headers.get("X-RateLimit-Reset")
+    if reset is not None:
+        try:
+            return max(0.0, float(str(reset).strip()) - time.time())
+        except ValueError:
+            pass
+    return None
+
+
+def fetch_github_commit_status(repo_slug, commit_sha, github_token="", max_wait_seconds=None):
     """Returns `(state, description, target_url)` for `PR_SECURITY_SCAN_CONTEXT` on `commit_sha`."""
     headers = {
         "Accept": "application/vnd.github+json",
@@ -3999,7 +4016,24 @@ def fetch_github_commit_status(repo_slug, commit_sha, github_token=""):
             return "not_found", f"Commit {commit_sha[:10]} not found on {repo_slug}", ""
         if resp.status_code == 401:
             return "error", "GitHub API authentication failed (HTTP 401)", ""
-        if resp.status_code == 403 and resp.headers.get("X-RateLimit-Remaining") == "0":
+        if resp.status_code == 403:
+            is_rate_limit = (
+                resp.headers.get("X-RateLimit-Remaining") == "0"
+                or "Retry-After" in resp.headers
+            )
+            if not is_rate_limit:
+                return "error", "GitHub API access forbidden (HTTP 403)", ""
+            retry_after_s = _parse_rate_limit_wait_seconds(resp.headers)
+            if (
+                retry_after_s is not None
+                and max_wait_seconds is not None
+                and retry_after_s > max_wait_seconds
+            ):
+                return (
+                    "error",
+                    f"GitHub API rate limit exceeded (HTTP 403; resets in {int(retry_after_s)}s)",
+                    "",
+                )
             return "transient_error", "GitHub API rate limit exceeded (HTTP 403)", ""
         if resp.status_code != 200:
             return "transient_error", f"GitHub API returned HTTP {resp.status_code}", ""
@@ -4045,16 +4079,24 @@ def wait_for_pr_security_scan_status(
         poll_interval_seconds = PR_SECURITY_SCAN_POLL_INTERVAL_SECONDS
     deadline = time.monotonic() + max(0.0, float(timeout_seconds))
     poll_interval = max(1.0, float(poll_interval_seconds))
+    not_found_retries = 0
     while True:
         state, desc, target_url = fetch_github_commit_status(
-            repo_slug, commit_sha, github_token=github_token
+            repo_slug,
+            commit_sha,
+            github_token=github_token,
+            max_wait_seconds=max(0.0, deadline - time.monotonic()),
         )
-        if state in ("success", "failure", "error", "not_found"):
+        if state == "not_found" and not_found_retries < PR_SECURITY_SCAN_MAX_NOT_FOUND_RETRIES:
+            not_found_retries += 1
+        elif state in ("success", "failure", "error", "not_found"):
             eprint(
                 f"PR security scan ({PR_SECURITY_SCAN_CONTEXT}) returned {state} for "
                 f"{repo_slug}@{commit_sha[:10]}" + (f": {desc}" if desc else "")
             )
             return state, desc, target_url
+        else:
+            not_found_retries = 0
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             eprint(

@@ -12,7 +12,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Prepares .gemini/context.json and .gemini/prompt.md for PR security scanning."""
+"""Prepares context.json and prompt.md for PR security scanning."""
 
 import base64
 import json
@@ -44,6 +44,7 @@ from scan_common import (
 )
 
 MAX_SCANNED_FILES = 500
+MAX_OMITTED_NOTES = 20
 MAX_DIFF_BYTES = 512 * 1024
 DIFF_CONTEXT_LINES = 10
 SAFE_GIT_REF_RE = re.compile(r"^[A-Za-z0-9._/@+-]+$")
@@ -134,10 +135,28 @@ def read_bounded_git_diff(args, max_bytes, env=None):
         raise RuntimeError(f"git diff failed (exit {proc.returncode}): {stderr_text}")
     raw = b"".join(chunks)[:max_bytes]
     has_nul = b"\x00" in raw
-    text = raw.decode("utf-8", errors="replace")
+    decode_raw = raw
+    if truncated:
+        # Avoid flagging valid UTF-8 solely because the byte cap cut a multi-byte sequence.
+        for trim in range(1, min(4, len(raw) + 1)):
+            byte = raw[-trim]
+            if (byte & 0xC0) == 0x80:
+                continue
+            expected_len = (
+                2 if (byte & 0xE0) == 0xC0 else 3 if (byte & 0xF0) == 0xE0 else 4 if (byte & 0xF8) == 0xF0 else 1
+            )
+            if expected_len > trim:
+                decode_raw = raw[:-trim]
+            break
+    try:
+        text = decode_raw.decode("utf-8")
+        has_invalid_utf8 = False
+    except UnicodeDecodeError:
+        text = raw.decode("utf-8", errors="replace")
+        has_invalid_utf8 = True
     if has_nul:
         text = text.replace("\x00", "\\x00")
-    return text, truncated, has_nul
+    return text, truncated, has_nul or has_invalid_utf8
 
 
 def resolve_commit_sha(sha):
@@ -149,9 +168,9 @@ def resolve_commit_sha(sha):
 
 
 def iter_diff_tree_records(from_sha, to_sha):
-    """Parses `git diff-tree -r -M -z` into `(path, prev_path, old_mode, new_mode, status)` tuples."""
+    """Parses `git diff-tree -r --no-renames -z` into `(path, prev_path, old_mode, new_mode, status)` tuples."""
     res = run_git(
-        ["diff-tree", "-r", "-M", "-z", from_sha, to_sha],
+        ["diff-tree", "-r", "--no-renames", "-z", from_sha, to_sha],
         env=_git_fetch_env(),
     )
     if res.returncode != 0:
@@ -183,8 +202,10 @@ def iter_diff_tree_records(from_sha, to_sha):
     return records
 
 
-def stage_pr_diff(base_sha, head_sha, stage_dir=pathlib.Path("gemini-artifacts/pr")):
+def stage_pr_diff(base_sha, head_sha, stage_dir=None):
     """Stages the PR unified diff (`diff.patch`) and changed-file metadata safely."""
+    if stage_dir is None:
+        stage_dir = pathlib.Path(os.environ.get("SCAN_STAGE_DIR") or ".pr-security-scan-diff")
     stage_dir.mkdir(parents=True, exist_ok=True)
     diff_path = stage_dir / "diff.patch"
 
@@ -196,6 +217,7 @@ def stage_pr_diff(base_sha, head_sha, stage_dir=pathlib.Path("gemini-artifacts/p
     omitted_notes = []
     changed_files = []
     has_unsafe_paths = False
+    unsafe_path_count = 0
     has_submodule_changes = False
     deleted_paths = set()
 
@@ -209,17 +231,19 @@ def stage_pr_diff(base_sha, head_sha, stage_dir=pathlib.Path("gemini-artifacts/p
         )
         if not is_safe:
             has_unsafe_paths = True
+            unsafe_path_count += 1
         record_path = (
             raw_fn if is_safe_repo_rel_path(raw_fn) else sanitize_untrusted_str(raw_fn, max_len=200)
         )
         if not is_safe:
-            omitted_notes.append(f"# Unsafe path omitted from diff.patch: {record_path}")
+            if unsafe_path_count <= MAX_OMITTED_NOTES:
+                omitted_notes.append(f"# Unsafe path omitted from diff.patch: {record_path}")
         elif idx < MAX_SCANNED_FILES:
             diff_pathspecs.append(raw_fn)
             if raw_prev and raw_prev != raw_fn:
                 diff_pathspecs.append(raw_prev)
 
-        if idx < MAX_SCANNED_FILES or not is_safe:
+        if idx < MAX_SCANNED_FILES:
             entry = {
                 "path": record_path,
                 "status": status_map.get(st_letter, "modified"),
@@ -231,6 +255,11 @@ def stage_pr_diff(base_sha, head_sha, stage_dir=pathlib.Path("gemini-artifacts/p
             if not is_safe:
                 entry["unsafe_path"] = True
             changed_files.append(entry)
+
+    if unsafe_path_count > MAX_OMITTED_NOTES:
+        omitted_notes.append(
+            f"# ... and {unsafe_path_count - MAX_OMITTED_NOTES} more unsafe path(s) omitted."
+        )
 
     if files_truncated:
         omitted_notes.append(
@@ -277,7 +306,7 @@ def stage_pr_diff(base_sha, head_sha, stage_dir=pathlib.Path("gemini-artifacts/p
                 if entry["path"] in binary_paths:
                     entry["is_binary"] = True
 
-        diff_body, diff_truncated, has_nul = read_bounded_git_diff(
+        diff_body, diff_truncated, has_binary_diff = read_bounded_git_diff(
             [
                 "--literal-pathspecs",
                 "diff",
@@ -293,7 +322,7 @@ def stage_pr_diff(base_sha, head_sha, stage_dir=pathlib.Path("gemini-artifacts/p
             MAX_DIFF_BYTES,
             env=fetch_env,
         )
-        if has_nul:
+        if has_binary_diff:
             has_binary_files = True
         if diff_truncated:
             omitted_notes.append(f"# Diff truncated at {MAX_DIFF_BYTES} bytes.")
@@ -370,19 +399,27 @@ def compute_effective_base_sha(base_sha, head_sha):
     return base_sha
 
 
-def render_scan_prompt(context_json_str, out_path=pathlib.Path(".gemini/prompt.md")):
+def _state_dir():
+    return pathlib.Path(os.environ.get("SCAN_STATE_DIR") or ".pr-security-scan-state")
+
+
+def render_scan_prompt(context_json_str, out_path=None):
+    if out_path is None:
+        out_path = _state_dir() / "prompt.md"
     template_path = pathlib.Path(__file__).resolve().parent / "prompt_template.md"
     rendered = template_path.read_text(encoding="utf-8").replace(
-        "@{.gemini/context.json}", context_json_str.strip()
+        "@{context.json}", context_json_str.strip()
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(rendered, encoding="utf-8")
 
 
-def _write_context(data):
-    os.makedirs(".gemini", exist_ok=True)
+def _write_context(data, out_path=None):
+    if out_path is None:
+        out_path = _state_dir() / "context.json"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(data, indent=2)
-    pathlib.Path(".gemini/context.json").write_text(text, encoding="utf-8")
+    out_path.write_text(text, encoding="utf-8")
     return text
 
 
