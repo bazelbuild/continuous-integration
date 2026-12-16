@@ -30,6 +30,7 @@ chown -R buildkite-agent:buildkite-agent "${AGENT_HOME}"
 chmod 0755 "${AGENT_HOME}"
 
 ### Get configuration parameters.
+IS_TESTING="false"
 case $(hostname -f) in
   *.bazel-public.*)
     ARTIFACT_BUCKET="bazel-trusted-buildkite-artifacts"
@@ -39,6 +40,7 @@ case $(hostname -f) in
   *.bazel-untrusted.*)
     case $(hostname -f) in
       *-testing-*)
+        IS_TESTING="true"
         ARTIFACT_BUCKET="bazel-testing-buildkite-artifacts"
         TOKEN_SECRET_NAME="bazel-testing-buildkite-agent-token"
         TOKEN_PROJECT="bazel-untrusted"
@@ -50,6 +52,27 @@ case $(hostname -f) in
         ;;
     esac
 esac
+
+if [[ "${IS_TESTING}" == "true" ]]; then
+  ### Install testing-only Docker seccomp and AppArmor complain profiles if provided via metadata.
+  METADATA_BASE="http://metadata.google.internal/computeMetadata/v1/instance/attributes"
+  TMP_PROFILE=$(mktemp)
+  if curl -fsS -H "Metadata-Flavor: Google" "${METADATA_BASE}/docker-seccomp-logonly" -o "${TMP_PROFILE}"; then
+    install -d -m 0755 /etc/docker/seccomp
+    install -m 0644 "${TMP_PROFILE}" /etc/docker/seccomp/docker-default-log-only.json
+  fi
+  if curl -fsS -H "Metadata-Flavor: Google" "${METADATA_BASE}/docker-apparmor-complain" -o "${TMP_PROFILE}"; then
+    install -d -m 0755 /etc/apparmor.d
+    install -m 0644 "${TMP_PROFILE}" /etc/apparmor.d/bazel-ci-sandbox-complain
+    if command -v apparmor_parser >/dev/null 2>&1; then
+      apparmor_parser -r -W /etc/apparmor.d/bazel-ci-sandbox-complain \
+        || echo "Warning: failed to load AppArmor complain profile" >&2
+    fi
+  fi
+  rm -f "${TMP_PROFILE}"
+  # Allow buildkite-agent to read kernel audit logs in the pre-exit hook during log-only runs.
+  usermod -aG systemd-journal,adm buildkite-agent || true
+fi
 
 ### Configure and start Docker.
 systemctl start docker
@@ -132,6 +155,24 @@ echo "CHECKOUT_DURATION_S: ${CHECKOUT_DURATION_S}"
 buildkite-agent env set "CHECKOUT_END_TIME=${CHECKOUT_END_TIME}"
 buildkite-agent env set "CHECKOUT_DURATION_S=${CHECKOUT_DURATION_S}"
 EOF
+
+if [[ "${IS_TESTING}" == "true" ]]; then
+  ### 3. Upload kernel seccomp/AppArmor audit logs before VM poweroff (opt-in testing only).
+  cat > /etc/buildkite-agent/hooks/pre-exit <<'EOF'
+#!/bin/bash
+if [[ -n "${BAZELCI_DOCKER_SECURITY_MODE:-}" ]]; then
+  AUDIT_DIR=$(mktemp -d)
+  journalctl -k -o cat 2>/dev/null \
+    | grep -E 'type=1326|apparmor="(ALLOWED|DENIED)"|kauditd_printk_skb' \
+    > "${AUDIT_DIR}/seccomp-apparmor-audit.log" || true
+  if [[ -s "${AUDIT_DIR}/seccomp-apparmor-audit.log" ]]; then
+    (cd "${AUDIT_DIR}" && buildkite-agent artifact upload "seccomp-apparmor-audit.log") || true
+  fi
+  rm -rf "${AUDIT_DIR}"
+fi
+exit 0
+EOF
+fi
 
 
 ### Fix permissions of the Buildkite agent configuration files and hooks.

@@ -41,7 +41,7 @@ instance_groups:
     project: bazel-untrusted
     service_account: buildkite-testing@bazel-untrusted.iam.gserviceaccount.com
     image_family: bk-testing-docker
-    metadata_from_file: startup-script=startup-docker-pdssd.sh
+    metadata_from_file: startup-script=startup-docker-pdssd.sh,docker-seccomp-logonly=security/docker-default-log-only.json,docker-apparmor-complain=security/bazel-ci-sandbox-complain
   - name: bk-trusted-docker
     count: 20
     project: bazel-public
@@ -63,7 +63,7 @@ instance_groups:
     project: bazel-untrusted
     service_account: buildkite-testing@bazel-untrusted.iam.gserviceaccount.com
     image_family: bk-testing-docker-arm64
-    metadata_from_file: startup-script=startup-docker-pdssd.sh
+    metadata_from_file: startup-script=startup-docker-pdssd.sh,docker-seccomp-logonly=security/docker-default-log-only.json,docker-apparmor-complain=security/bazel-ci-sandbox-complain
     machine_type: c4a-standard-8
     boot_disk_type: hyperdisk-balanced
   - name: bk-trusted-docker-arm64

@@ -1,0 +1,77 @@
+# Testing-only AppArmor profile in complain mode for unprivileged Docker CI jobs.
+# Based on Docker's docker-default (github.com/moby/profiles apparmor template),
+# replacing "deny mount," with the mount operations used by Bazel's linux-sandbox
+# and extending /proc/sys write denies to any mount path.
+# Loaded in complain mode so denied operations are logged (apparmor="ALLOWED")
+# without blocking jobs while collecting requirements on bazel-testing.
+# On Ubuntu 24.04+ hosts (kernel.apparmor_restrict_unprivileged_userns=1), uncomment "userns,".
+
+abi <abi/3.0>,
+#include <tunables/global>
+
+profile bazel-ci-sandbox-complain flags=(attach_disconnected,mediate_deleted,complain) {
+  #include <abstractions/base>
+
+  network,
+  deny network ax25,
+  deny network ipx,
+  deny network appletalk,
+  deny network netrom,
+  deny network rose,
+  deny network econet,
+  deny network atmsvc,
+  deny network irda,
+  deny network wanpipe,
+  deny network isdn,
+  deny network caif,
+  deny network alg,
+  deny network vsock,
+  capability,
+  file,
+  umount,
+  # userns,
+
+  deny @{PROC}/* w,
+  deny @{PROC}/{[^1-9/],[^1-9/][^0-9/],[^1-9s/][^0-9y/][^0-9s/],[^1-9/][^0-9/][^0-9/][^0-9/]*}/** w,
+  deny @{PROC}/sys/[^k]** w,
+  deny @{PROC}/sys/kernel/{?,??,[^s][^h][^m]**} w,
+  deny @{PROC}/sysrq-trigger rwklx,
+  deny @{PROC}/kcore rwklx,
+  # Same denies if proc is mounted or bind-mounted elsewhere.
+  deny /**/sys/kernel/{?,??,[^s][^h][^m]**} w,
+  deny /**/sys/{vm,fs,dev,debug,abi,user,crypto}/** w,
+  deny /**/sysrq-trigger rwklx,
+
+  # Bazel linux-sandbox mounts (inside its own user + mount namespace).
+  mount options=(rw, rprivate) -> /,
+  mount fstype=proc -> /proc/,
+  mount fstype=sysfs options=(ro, nosuid, nodev, noexec) -> /sys/,
+  mount fstype=tmpfs,
+  deny mount /proc/** -> /**,
+  deny mount /sys/** -> /**,
+  mount options=(rw, bind) -> /**,
+  mount options=(rw, rbind) -> /**,
+  mount options=(ro, rbind) -> /**,
+  mount options=(rw, bind, nosuid) -> /**,
+  mount options=(remount, bind) -> /**,
+  mount options=(ro, remount, bind) -> /**,
+  mount options=(ro, remount, bind, nosuid, nodev, noexec) -> /**,
+  mount options=(ro, remount, bind, nosuid, noexec) -> /**,
+  mount options=(ro, remount, bind, nosuid) -> /**,
+  pivot_root,
+
+  deny /sys/[^f]*/** wklx,
+  deny /sys/f[^s]*/** wklx,
+  deny /sys/fs/[^c]*/** wklx,
+  deny /sys/fs/c[^g]*/** wklx,
+  deny /sys/fs/cg[^r]*/** wklx,
+  deny /sys/firmware/** rwklx,
+  deny /sys/devices/virtual/powercap/** rwklx,
+  deny /sys/kernel/security/** rwklx,
+
+  signal (receive) peer=unconfined,
+  signal (receive) peer=runc,
+  signal (receive) peer=crun,
+  signal (send,receive) peer=bazel-ci-sandbox-complain,
+  ptrace (trace,tracedby,read,readby) peer=bazel-ci-sandbox-complain,
+}

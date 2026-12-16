@@ -1595,10 +1595,41 @@ def use_bazelisk_migrate():
 
 PROTECTED_ENV_VAR_PREFIXES = ("BUILDKITE_",)
 # BAZELCI_GITHUB_REF selects the ref used to fetch the CI scripts.
+# BAZELCI_DOCKER_SECURITY_MODE opts testing pipelines into unprivileged Docker testing.
 PROTECTED_ENV_VARS = (
     "BAZELCI_GITHUB_REF",
     "BAZELCI_REQUIRE_PR_SECURITY_SCAN",
+    "BAZELCI_DOCKER_SECURITY_MODE",
 )
+
+DOCKER_SECURITY_MODE_ENV_VAR = "BAZELCI_DOCKER_SECURITY_MODE"
+DOCKER_SECURITY_OPTS_BY_MODE = {
+    "logonly": [
+        "seccomp=/etc/docker/seccomp/docker-default-log-only.json",
+        "apparmor=unconfined",
+        "systempaths=unconfined",
+    ],
+    "logonly-apparmor": [
+        "seccomp=/etc/docker/seccomp/docker-default-log-only.json",
+        "apparmor=bazel-ci-sandbox-complain",
+        "systempaths=unconfined",
+    ],
+}
+
+
+def get_docker_security_opts():
+    """Returns Docker security-opts for opt-in unprivileged testing, or None."""
+    if not THIS_IS_TESTING:
+        return None
+    mode = os.environ.get(DOCKER_SECURITY_MODE_ENV_VAR, "").strip()
+    if not mode:
+        return None
+    if mode not in DOCKER_SECURITY_OPTS_BY_MODE:
+        raise BuildkiteException(
+            f"Unknown {DOCKER_SECURITY_MODE_ENV_VAR}={mode!r}. "
+            f"Expected one of: {', '.join(sorted(DOCKER_SECURITY_OPTS_BY_MODE))}."
+        )
+    return list(DOCKER_SECURITY_OPTS_BY_MODE[mode])
 
 
 def apply_task_environment(task_env):
@@ -3666,31 +3697,37 @@ def create_docker_step(
     if additional_env_vars:
         env += ["{}={}".format(k, v) for k, v in additional_env_vars.items()]
 
+    docker_plugin_config = {
+        "always-pull": True,
+        "environment": env,
+        "image": image,
+        "network": "host",
+        "propagate-environment": True,
+        "propagate-uid-gid": True,
+        "volumes": [
+            "/etc/group:/etc/group:ro",
+            "/etc/passwd:/etc/passwd:ro",
+            "/etc/shadow:/etc/shadow:ro",
+            "/opt/android-ndk-r15c:/opt/android-ndk-r15c:ro",
+            "/opt/android-ndk-r25b:/opt/android-ndk-r25b:ro",
+            "/opt/android-sdk-linux:/opt/android-sdk-linux:ro",
+            "/var/lib/buildkite-agent:/var/lib/buildkite-agent",
+            "/var/lib/gitmirrors:/var/lib/gitmirrors:ro",
+        ],
+    }
+    security_opts = get_docker_security_opts()
+    if security_opts is not None:
+        docker_plugin_config["security-opts"] = security_opts
+    else:
+        docker_plugin_config["privileged"] = True
+
     step = {
         "label": label,
         "command": commands,
         "checkout": {"skip": skip_checkout},
         "agents": {"queue": queue},
         "plugins": {
-            "docker#v3.8.0": {
-                "always-pull": True,
-                "environment": env,
-                "image": image,
-                "network": "host",
-                "privileged": True,
-                "propagate-environment": True,
-                "propagate-uid-gid": True,
-                "volumes": [
-                    "/etc/group:/etc/group:ro",
-                    "/etc/passwd:/etc/passwd:ro",
-                    "/etc/shadow:/etc/shadow:ro",
-                    "/opt/android-ndk-r15c:/opt/android-ndk-r15c:ro",
-                    "/opt/android-ndk-r25b:/opt/android-ndk-r25b:ro",
-                    "/opt/android-sdk-linux:/opt/android-sdk-linux:ro",
-                    "/var/lib/buildkite-agent:/var/lib/buildkite-agent",
-                    "/var/lib/gitmirrors:/var/lib/gitmirrors:ro",
-                ],
-            }
+            "docker#v3.14.0": docker_plugin_config,
         },
     }
     if enable_soft_fail:

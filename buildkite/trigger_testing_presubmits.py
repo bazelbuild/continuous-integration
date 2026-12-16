@@ -160,6 +160,10 @@ def main(argv=None):
     trigger_env = {"DISABLE_BAZEL_DIFF": "1"}
     if skip_tasks_csv:
         trigger_env[bazelci.SKIP_TASKS_ENV_VAR] = skip_tasks_csv
+    if org == "bazel-testing":
+        for env_var in (bazelci.DOCKER_SECURITY_MODE_ENV_VAR, "BAZELCI_GITHUB_REF"):
+            if os.environ.get(env_var):
+                trigger_env[env_var] = os.environ[env_var]
 
     tracked = []
     try:

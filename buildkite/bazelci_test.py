@@ -2442,5 +2442,140 @@ class FetchIncompatibleFlagsTest(unittest.TestCase):
         self.assertEqual(mock_eprint.call_count, len(titles))
 
 
+class DockerSecurityModeTest(unittest.TestCase):
+    def _docker_plugin_config(self, step):
+        self.assertIn("docker#v3.14.0", step["plugins"])
+        self.assertNotIn("docker#v3.8.0", step["plugins"])
+        return step["plugins"]["docker#v3.14.0"]
+
+    def test_production_defaults_to_privileged(self):
+        with mock.patch.object(bazelci, "THIS_IS_TESTING", False), mock.patch.dict(
+            os.environ, {}, clear=True
+        ):
+            step = bazelci.create_docker_step("Test", image="gcr.io/bazel-public/ubuntu2404")
+        cfg = self._docker_plugin_config(step)
+        self.assertTrue(cfg["privileged"])
+        self.assertNotIn("security-opts", cfg)
+
+    def test_production_ignores_security_mode_env_var(self):
+        for value in ("logonly", "logonly-apparmor", "invalid"):
+            with self.subTest(value=value), mock.patch.object(
+                bazelci, "THIS_IS_TESTING", False
+            ), mock.patch.dict(
+                os.environ, {"BAZELCI_DOCKER_SECURITY_MODE": value}, clear=True
+            ):
+                step = bazelci.create_docker_step("Test", image="gcr.io/bazel-public/ubuntu2404")
+            cfg = self._docker_plugin_config(step)
+            self.assertTrue(cfg["privileged"])
+            self.assertNotIn("security-opts", cfg)
+
+    def test_testing_without_flag_defaults_to_privileged(self):
+        with mock.patch.object(bazelci, "THIS_IS_TESTING", True), mock.patch.dict(
+            os.environ, {}, clear=True
+        ):
+            step = bazelci.create_docker_step("Test", image="gcr.io/bazel-public/ubuntu2404")
+        cfg = self._docker_plugin_config(step)
+        self.assertTrue(cfg["privileged"])
+        self.assertNotIn("security-opts", cfg)
+
+    def test_testing_logonly_drops_privileged_and_sets_security_opts(self):
+        with mock.patch.object(bazelci, "THIS_IS_TESTING", True), mock.patch.dict(
+            os.environ, {"BAZELCI_DOCKER_SECURITY_MODE": "logonly"}, clear=True
+        ):
+            step = bazelci.create_docker_step("Test", image="gcr.io/bazel-public/ubuntu2404")
+        cfg = self._docker_plugin_config(step)
+        self.assertNotIn("privileged", cfg)
+        self.assertEqual(
+            cfg["security-opts"],
+            [
+                "seccomp=/etc/docker/seccomp/docker-default-log-only.json",
+                "apparmor=unconfined",
+                "systempaths=unconfined",
+            ],
+        )
+        self.assertTrue(cfg["always-pull"])
+        self.assertEqual(cfg["network"], "host")
+        self.assertTrue(cfg["propagate-environment"])
+        self.assertTrue(cfg["propagate-uid-gid"])
+
+    def test_testing_logonly_apparmor_sets_complain_profile(self):
+        with mock.patch.object(bazelci, "THIS_IS_TESTING", True), mock.patch.dict(
+            os.environ, {"BAZELCI_DOCKER_SECURITY_MODE": "logonly-apparmor"}, clear=True
+        ):
+            step = bazelci.create_docker_step("Test", image="gcr.io/bazel-public/ubuntu2404")
+        cfg = self._docker_plugin_config(step)
+        self.assertNotIn("privileged", cfg)
+        self.assertEqual(
+            cfg["security-opts"],
+            [
+                "seccomp=/etc/docker/seccomp/docker-default-log-only.json",
+                "apparmor=bazel-ci-sandbox-complain",
+                "systempaths=unconfined",
+            ],
+        )
+
+    def test_testing_unknown_mode_raises(self):
+        with mock.patch.object(bazelci, "THIS_IS_TESTING", True), mock.patch.dict(
+            os.environ, {"BAZELCI_DOCKER_SECURITY_MODE": "bogus"}, clear=True
+        ):
+            with self.assertRaises(bazelci.BuildkiteException):
+                bazelci.create_docker_step("Test", image="gcr.io/bazel-public/ubuntu2404")
+
+    def test_presubmit_task_environment_cannot_set_security_mode(self):
+        with mock.patch.object(bazelci, "THIS_IS_TESTING", True), mock.patch.dict(
+            os.environ, {}, clear=True
+        ):
+            bazelci.apply_task_environment(
+                {
+                    "BAZELCI_DOCKER_SECURITY_MODE": "logonly",
+                    "bazelci_docker_security_mode": "logonly",
+                    "NORMAL_VAR": "ok",
+                }
+            )
+            self.assertNotIn("BAZELCI_DOCKER_SECURITY_MODE", os.environ)
+            self.assertNotIn("bazelci_docker_security_mode", os.environ)
+            self.assertEqual(os.environ["NORMAL_VAR"], "ok")
+            step = bazelci.create_docker_step("Test", image="gcr.io/bazel-public/ubuntu2404")
+        cfg = self._docker_plugin_config(step)
+        self.assertTrue(cfg["privileged"])
+        self.assertNotIn("security-opts", cfg)
+
+    def test_presubmit_config_cannot_enable_security_mode_in_project_pipeline(self):
+        configs = {
+            "tasks": {
+                "ubuntu2404": {
+                    "environment": {
+                        "BAZELCI_DOCKER_SECURITY_MODE": "logonly",
+                    },
+                    "test_targets": ["//..."],
+                }
+            }
+        }
+        captured = []
+        with mock.patch.object(bazelci, "THIS_IS_TESTING", True), mock.patch.dict(
+            os.environ, {}, clear=True
+        ), mock.patch.object(
+            bazelci, "print_pipeline_steps", side_effect=lambda steps, **_: captured.append(steps)
+        ), mock.patch.object(
+            bazelci, "create_initial_steps", return_value=[]
+        ):
+            bazelci.print_project_pipeline(
+                configs=configs,
+                project_name="TestProject",
+                http_config=None,
+                file_config=".bazelci/presubmit.yml",
+                git_repository="https://github.com/bazelbuild/bazel.git",
+            )
+        self.assertEqual(len(captured), 1)
+        docker_steps = [
+            s for s in captured[0] if isinstance(s, dict) and "docker#v3.14.0" in s.get("plugins", {})
+        ]
+        self.assertTrue(docker_steps)
+        for step in docker_steps:
+            cfg = self._docker_plugin_config(step)
+            self.assertTrue(cfg["privileged"])
+            self.assertNotIn("security-opts", cfg)
+
+
 if __name__ == "__main__":
     unittest.main()
