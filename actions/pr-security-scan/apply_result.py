@@ -241,7 +241,10 @@ def format_concern_comment(
         if bypass_label
         else "unblock the build in Buildkite"
     )
-    cc_suffix = f" (cc {' '.join(notify_mentions)})" if notify_mentions else ""
+    mentions = ("@bazelbuild/bazel-oss",) + tuple(
+        m for m in notify_mentions if m.lower() != "@bazelbuild/bazel-oss"
+    )
+    cc_suffix = f" (cc {' '.join(mentions)})"
     lines = [
         "## 🛡️ Automated PR Security Scan — Manual Review Required",
         "",

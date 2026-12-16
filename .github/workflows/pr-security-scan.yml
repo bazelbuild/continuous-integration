@@ -19,7 +19,7 @@ on:
         type: string
         default: 'presubmit-auto-run'
       notify_on_concern:
-        description: 'Optional comma- or newline-separated GitHub usernames or org/team slugs to cc in concern comments (empty disables)'
+        description: 'Optional comma- or newline-separated additional GitHub usernames or org/team slugs to cc in concern comments (@bazelbuild/bazel-oss is always notified)'
         required: false
         type: string
         default: ''

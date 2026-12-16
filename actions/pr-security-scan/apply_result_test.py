@@ -153,7 +153,7 @@ class ApplyResultTest(unittest.TestCase):
         self.assertEqual(status_call[2]["state"], "failure")
         self.assertEqual(status_call[2]["target_url"], "https://github.com/comment/100")
 
-        # No cc suffix when notify_on_concern is empty, and invalid entries raise ValueError.
+        # Always cc @bazelbuild/bazel-oss even when notify_on_concern is empty; invalid entries raise.
         plain_comment = apply_result.format_concern_comment(
             head_sha=self.head_sha,
             status_context="bazelci/security-scan",
@@ -162,7 +162,7 @@ class ApplyResultTest(unittest.TestCase):
             findings=[],
             guardrail_reasons=[],
         )
-        self.assertNotIn("(cc ", plain_comment)
+        self.assertIn("(cc @bazelbuild/bazel-oss)", plain_comment)
         for bad in ("@@alice", "*", "a/b/c", "-bad", "bad-", "org/team/"):
             with self.assertRaises(ValueError):
                 scan_common.parse_notify_mentions(bad)
