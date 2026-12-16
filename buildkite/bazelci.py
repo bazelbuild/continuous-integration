@@ -1563,6 +1563,9 @@ def collect_metrics_if_enabled(build_bep_path=None, test_bep_path=None):
                     "collect_metrics", collect_metrics_path
                 )
                 module = importlib.util.module_from_spec(spec)
+                # collect_metrics.py does `import bazelci`. The script directory
+                # is no longer on sys.path, so make this module importable by name.
+                sys.modules.setdefault("bazelci", sys.modules[__name__])
                 spec.loader.exec_module(module)
                 collect_metrics_and_push_to_bigquery = (
                     module.collect_metrics_and_push_to_bigquery
