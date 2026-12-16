@@ -93,6 +93,7 @@ class PrepareContextTest(unittest.TestCase):
             "RUN_ID": "123456",
             "STATUS_CONTEXT": "bazelci/security-scan",
             "BYPASS_LABEL": "presubmit-auto-run",
+            "TRUSTED_USERS": "",
             "GEMINI_API_KEY_SET": "true",
             "GITHUB_OUTPUT": str(self.output_file),
             "GITHUB_STEP_SUMMARY": str(self.summary_file),
@@ -219,16 +220,31 @@ class PrepareContextTest(unittest.TestCase):
         head_sha = self._create_pr_branch(
             "change", lambda: (self.root / "note.txt").write_text("hi\n", encoding="utf-8")
         )
-        for user, assoc, expect_state, expect_should_run, extra_trusted in (
-            ("maintainer", "MEMBER", "success", "false", ""),
-            ("collab-user", "COLLABORATOR", "success", "false", ""),
-            ("bazel-io", "NONE", "success", "false", ""),
-            ("Dependabot[bot]", "NONE", "success", "false", "alice, dependabot[bot]\n"),
-            ("alice", "CONTRIBUTOR", "success", "false", "Alice, bob"),
-            ("contributor", "CONTRIBUTOR", "pending", "true", "alice, bob"),
-            ("new-user", "FIRST_TIME_CONTRIBUTOR", "pending", "true", ""),
+        for user, assoc, expect_state, expect_should_run, extra_trusted, expect_source in (
+            ("maintainer", "MEMBER", "success", "false", "", "author_association=MEMBER"),
+            (
+                "collab-user",
+                "COLLABORATOR",
+                "success",
+                "false",
+                "",
+                "author_association=COLLABORATOR",
+            ),
+            ("bazel-io", "NONE", "success", "false", "", "TRUSTED_BOTS"),
+            (
+                "Dependabot[bot]",
+                "NONE",
+                "success",
+                "false",
+                "alice, dependabot[bot]\n",
+                "trusted_users",
+            ),
+            ("alice", "CONTRIBUTOR", "success", "false", "Alice, bob", "trusted_users"),
+            ("contributor", "CONTRIBUTOR", "pending", "true", "alice, bob", ""),
+            ("new-user", "FIRST_TIME_CONTRIBUTOR", "pending", "true", "", ""),
         ):
             self.output_file.unlink(missing_ok=True)
+            self.summary_file.unlink(missing_ok=True)
             pr_info = {
                 "state": "open",
                 "draft": False,
@@ -249,6 +265,8 @@ class PrepareContextTest(unittest.TestCase):
                 self.assertEqual(prepare_context.main(), 0)
             self.assertEqual(self._read_outputs()["should_run"], expect_should_run)
             self.assertEqual([c["state"] for c in status_calls], [expect_state])
+            if expect_source:
+                self.assertIn(expect_source, self.summary_file.read_text(encoding="utf-8"))
 
     def test_untrusted_pr_publishes_error_on_missing_gemini_key(self):
         pr_info = {
@@ -477,17 +495,39 @@ class PrepareContextTest(unittest.TestCase):
             frozenset({"alice", "dependabot[bot]", "bob_corp", "carol"}),
         )
         self.assertEqual(scan_common.parse_trusted_users(" , \n "), frozenset())
-        for bad_user in ("@alice", "*", "-leading", "trailing-", "double--hyphen", "has/slash"):
+        for bad_user in (
+            "@alice",
+            "*",
+            "-leading",
+            "trailing-",
+            "double--hyphen",
+            "has/slash",
+            "\x1f",
+            "alice\x1fbob",
+        ):
             with self.assertRaises(ValueError):
                 scan_common.parse_trusted_users(bad_user)
 
-    def test_invalid_trusted_users_fails_before_api_call(self):
+    def test_invalid_trusted_users_publishes_error_status(self):
+        pr_info = {
+            "state": "open",
+            "draft": False,
+            "base": {"ref": "master", "sha": self.base_sha},
+            "head": {"sha": self.base_sha},
+            "user": {"login": "external-user"},
+            "author_association": "NONE",
+            "labels": [],
+        }
+        fake_req, status_calls = self._mock_gh_api(pr_info)
         with patch.dict(
             os.environ, self._base_env(TRUSTED_USERS="@alice"), clear=False
-        ), patch.object(scan_common, "gh_api_request") as mock_api:
-            with self.assertRaises(ValueError):
-                prepare_context.main()
-        mock_api.assert_not_called()
+        ), patch.object(scan_common, "gh_api_request", side_effect=fake_req):
+            self.assertEqual(prepare_context.main(), 1)
+        out = self._read_outputs()
+        self.assertEqual(out["should_run"], "false")
+        self.assertEqual(out["commit_status"], "error")
+        self.assertEqual([c["state"] for c in status_calls], ["error"])
+        self.assertIn("/actions/runs/123456", status_calls[0]["target_url"])
 
 
 if __name__ == "__main__":

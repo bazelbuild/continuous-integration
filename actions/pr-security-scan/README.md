@@ -53,7 +53,7 @@ jobs:
 | `pr_number` | *(triggering PR)* | Pull request number to scan. |
 | `status_context` | `bazelci/security-scan` | Commit status context published on the PR head SHA. |
 | `bypass_label` | `presubmit-auto-run` | Manual reviewer label that marks a PR as trusted and skips scanning (`''` disables). |
-| `trusted_users` | `''` | Additional comma- or whitespace-separated GitHub usernames (such as `dependabot[bot]`) that skip scanning. Matches by login (not account ID), so prefer this for bots and use `COLLABORATOR` for external humans whose handles could be renamed and re-registered. |
+| `trusted_users` | `''` | Additional comma- or whitespace-separated GitHub logins that skip scanning. GitHub App bots must include the `[bot]` suffix (such as `dependabot[bot]`). Matches by login (not account ID), so prefer this for bots and use `COLLABORATOR` for external humans whose handles could be renamed and re-registered. |
 | `gemini_api_key` | `''` | Gemini API key (untrusted PRs publish `error` if unset). |
 | `gemini_model` | `gemini-4-neon` | Gemini model name. |
 

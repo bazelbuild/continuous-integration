@@ -59,10 +59,11 @@ def is_valid_status_context(context):
 
 def parse_trusted_users(raw):
     """Parses comma- or whitespace-separated GitHub usernames into a lowercase frozenset."""
-    if not raw or not str(raw).strip():
+    text = str(raw or "").strip(" \t\r\n")
+    if not text:
         return frozenset()
     users = set()
-    for token in re.split(r"[\s,]+", str(raw).strip()):
+    for token in re.split(r"[ \t\r\n,]+", text):
         if not token:
             continue
         if not GITHUB_USER_RE.fullmatch(token):

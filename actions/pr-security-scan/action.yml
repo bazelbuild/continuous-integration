@@ -17,7 +17,7 @@ inputs:
     required: false
     default: 'presubmit-auto-run'
   trusted_users:
-    description: 'Comma- or whitespace-separated list of additional GitHub usernames (including bots like dependabot[bot]) that skip scanning'
+    description: 'Comma- or whitespace-separated list of additional GitHub logins that skip scanning. Matched by login (not account ID), so prefer this for bots; GitHub App bots must include the [bot] suffix (e.g. dependabot[bot]).'
     required: false
     default: ''
   gemini_api_key:
