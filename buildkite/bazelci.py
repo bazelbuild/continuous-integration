@@ -1614,6 +1614,11 @@ DOCKER_SECURITY_OPTS_BY_MODE = {
         "apparmor=bazel-ci-sandbox-complain",
         "systempaths=unconfined",
     ],
+    "enforce": [
+        "seccomp=/etc/docker/seccomp/bazel-linux-sandbox.json",
+        "apparmor=bazel-ci-sandbox",
+        "systempaths=unconfined",
+    ],
 }
 
 

@@ -2458,7 +2458,7 @@ class DockerSecurityModeTest(unittest.TestCase):
         self.assertNotIn("security-opts", cfg)
 
     def test_production_ignores_security_mode_env_var(self):
-        for value in ("logonly", "logonly-apparmor", "invalid"):
+        for value in ("logonly", "logonly-apparmor", "enforce", "invalid"):
             with self.subTest(value=value), mock.patch.object(
                 bazelci, "THIS_IS_TESTING", False
             ), mock.patch.dict(
@@ -2514,6 +2514,26 @@ class DockerSecurityModeTest(unittest.TestCase):
             ],
         )
 
+    def test_testing_enforce_sets_blocking_profiles(self):
+        with mock.patch.object(bazelci, "THIS_IS_TESTING", True), mock.patch.dict(
+            os.environ, {"BAZELCI_DOCKER_SECURITY_MODE": "enforce"}, clear=True
+        ):
+            step = bazelci.create_docker_step("Test", image="gcr.io/bazel-public/ubuntu2404")
+        cfg = self._docker_plugin_config(step)
+        self.assertNotIn("privileged", cfg)
+        self.assertEqual(
+            cfg["security-opts"],
+            [
+                "seccomp=/etc/docker/seccomp/bazel-linux-sandbox.json",
+                "apparmor=bazel-ci-sandbox",
+                "systempaths=unconfined",
+            ],
+        )
+        self.assertTrue(cfg["always-pull"])
+        self.assertEqual(cfg["network"], "host")
+        self.assertTrue(cfg["propagate-environment"])
+        self.assertTrue(cfg["propagate-uid-gid"])
+
     def test_testing_unknown_mode_raises(self):
         with mock.patch.object(bazelci, "THIS_IS_TESTING", True), mock.patch.dict(
             os.environ, {"BAZELCI_DOCKER_SECURITY_MODE": "bogus"}, clear=True
@@ -2527,7 +2547,7 @@ class DockerSecurityModeTest(unittest.TestCase):
         ):
             bazelci.apply_task_environment(
                 {
-                    "BAZELCI_DOCKER_SECURITY_MODE": "logonly",
+                    "BAZELCI_DOCKER_SECURITY_MODE": "enforce",
                     "bazelci_docker_security_mode": "logonly",
                     "NORMAL_VAR": "ok",
                 }
@@ -2545,7 +2565,7 @@ class DockerSecurityModeTest(unittest.TestCase):
             "tasks": {
                 "ubuntu2404": {
                     "environment": {
-                        "BAZELCI_DOCKER_SECURITY_MODE": "logonly",
+                        "BAZELCI_DOCKER_SECURITY_MODE": "enforce",
                     },
                     "test_targets": ["//..."],
                 }

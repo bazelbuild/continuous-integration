@@ -54,23 +54,37 @@ case $(hostname -f) in
 esac
 
 if [[ "${IS_TESTING}" == "true" ]]; then
-  ### Install testing-only Docker seccomp and AppArmor complain profiles if provided via metadata.
+  ### Install testing-only Docker seccomp and AppArmor profiles if provided via metadata.
   METADATA_BASE="http://metadata.google.internal/computeMetadata/v1/instance/attributes"
   TMP_PROFILE=$(mktemp)
-  if curl -fsS -H "Metadata-Flavor: Google" "${METADATA_BASE}/docker-seccomp-logonly" -o "${TMP_PROFILE}"; then
-    install -d -m 0755 /etc/docker/seccomp
-    install -m 0644 "${TMP_PROFILE}" /etc/docker/seccomp/docker-default-log-only.json
-  fi
-  if curl -fsS -H "Metadata-Flavor: Google" "${METADATA_BASE}/docker-apparmor-complain" -o "${TMP_PROFILE}"; then
-    install -d -m 0755 /etc/apparmor.d
-    install -m 0644 "${TMP_PROFILE}" /etc/apparmor.d/bazel-ci-sandbox-complain
-    if command -v apparmor_parser >/dev/null 2>&1; then
-      apparmor_parser -r -W /etc/apparmor.d/bazel-ci-sandbox-complain \
-        || echo "Warning: failed to load AppArmor complain profile" >&2
+  for pair in \
+      "docker-seccomp-logonly:/etc/docker/seccomp/docker-default-log-only.json" \
+      "docker-seccomp-enforce:/etc/docker/seccomp/bazel-linux-sandbox.json"; do
+    attr="${pair%%:*}"
+    dest="${pair#*:}"
+    if curl -fsS -H "Metadata-Flavor: Google" "${METADATA_BASE}/${attr}" -o "${TMP_PROFILE}"; then
+      install -d -m 0755 /etc/docker/seccomp
+      install -m 0644 "${TMP_PROFILE}" "${dest}"
     fi
-  fi
+  done
+  for pair in \
+      "docker-apparmor-complain:/etc/apparmor.d/bazel-ci-sandbox-complain" \
+      "docker-apparmor-enforce:/etc/apparmor.d/bazel-ci-sandbox"; do
+    attr="${pair%%:*}"
+    dest="${pair#*:}"
+    if curl -fsS -H "Metadata-Flavor: Google" "${METADATA_BASE}/${attr}" -o "${TMP_PROFILE}"; then
+      install -d -m 0755 /etc/apparmor.d
+      install -m 0644 "${TMP_PROFILE}" "${dest}"
+      if command -v apparmor_parser >/dev/null 2>&1; then
+        apparmor_parser -r -W "${dest}" \
+          || echo "Warning: failed to load AppArmor profile ${dest}" >&2
+      fi
+    fi
+  done
   rm -f "${TMP_PROFILE}"
-  # Allow buildkite-agent to read kernel audit logs in the pre-exit hook during log-only runs.
+  # Disable kernel printk rate limiting on testing VMs so seccomp/AppArmor audit lines are not suppressed.
+  sysctl -w kernel.printk_ratelimit=0 kernel.printk_ratelimit_burst=10000 || true
+  # Allow buildkite-agent to read kernel audit logs in the pre-exit hook during testing runs.
   usermod -aG systemd-journal,adm buildkite-agent || true
 fi
 
