@@ -36,6 +36,7 @@ from scan_common import (
     is_safe_repo_rel_path,
     is_valid_label_name,
     is_valid_status_context,
+    parse_trusted_users,
     record_outcome,
     sanitize_untrusted_multiline,
     sanitize_untrusted_str,
@@ -432,6 +433,7 @@ def main():
     run_id = os.environ.get("RUN_ID", "").strip()
     status_context = os.environ.get("STATUS_CONTEXT", DEFAULT_STATUS_CONTEXT).strip()
     bypass_label = os.environ.get("BYPASS_LABEL", DEFAULT_BYPASS_LABEL).strip()
+    extra_trusted_users = parse_trusted_users(os.environ.get("TRUSTED_USERS", ""))
     gemini_api_key_set = os.environ.get("GEMINI_API_KEY_SET", "").strip().lower() == "true"
 
     if not REPO_RE.fullmatch(repo):
@@ -483,7 +485,11 @@ def main():
     raw_author = str((pr_info.get("user") or {}).get("login") or "")
     safe_author = sanitize_untrusted_str(raw_author, max_len=80)
     author_assoc = sanitize_untrusted_str(pr_info.get("author_association") or "", max_len=40).upper()
-    is_trusted = raw_author.strip().lower() in TRUSTED_BOTS or author_assoc in TRUSTED_AUTHOR_ASSOCIATIONS
+    trusted_users = TRUSTED_BOTS | extra_trusted_users
+    is_trusted = (
+        raw_author.strip().lower() in trusted_users
+        or author_assoc in TRUSTED_AUTHOR_ASSOCIATIONS
+    )
     run_url = build_run_url(repo, run_id)
 
     if is_labeled_bypass and not has_bypass_label:

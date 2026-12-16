@@ -22,6 +22,7 @@ import subprocess
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 PR_NUMBER_RE = re.compile(r"^[1-9]\d*$")
 SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+GITHUB_USER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9])?(?:\[bot\])?$")
 
 TRUSTED_AUTHOR_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 TRUSTED_BOTS = frozenset({"bazel-io", "bazel-skybot"})
@@ -51,6 +52,20 @@ def is_valid_label_name(label):
 
 def is_valid_status_context(context):
     return _is_valid_non_control_str(context, MAX_STATUS_CONTEXT_LENGTH)
+
+
+def parse_trusted_users(raw):
+    """Parses comma- or whitespace-separated GitHub usernames into a lowercase frozenset."""
+    if not raw or not str(raw).strip():
+        return frozenset()
+    users = set()
+    for token in re.split(r"[\s,]+", str(raw).strip()):
+        if not token:
+            continue
+        if not GITHUB_USER_RE.fullmatch(token):
+            raise ValueError(f"Invalid GitHub username in trusted_users: {token!r}")
+        users.add(token.lower())
+    return frozenset(users)
 
 
 def truncate_status_description(text):

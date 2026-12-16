@@ -16,6 +16,10 @@ inputs:
     description: 'Label that a reviewer can manually add to mark a PR as trusted and skip scanning (empty string disables; never added automatically)'
     required: false
     default: 'presubmit-auto-run'
+  trusted_users:
+    description: 'Comma- or newline-separated list of additional GitHub usernames (including bots like dependabot[bot]) that skip scanning'
+    required: false
+    default: ''
   gemini_api_key:
     description: 'Gemini API key'
     required: false
@@ -50,6 +54,7 @@ runs:
         PR_NUMBER: ${{ inputs.pr_number }}
         STATUS_CONTEXT: ${{ inputs.status_context }}
         BYPASS_LABEL: ${{ inputs.bypass_label }}
+        TRUSTED_USERS: ${{ inputs.trusted_users }}
       run: |-
         set -euo pipefail
         STATE_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/pr-security-scan.XXXXXX")"

@@ -4,7 +4,7 @@ Scans untrusted GitHub pull requests for CI security risks before Bazel CI execu
 
 - **Trusted authors** skip scanning and receive `success` immediately. `prepare_context.py` fetches the PR from GitHub's REST API (`GET /repos/{owner}/{repo}/pulls/{pr_number}`) and trusts the author only if:
   - `author_association` is `OWNER` (repository owner), `MEMBER` (organization member), or `COLLABORATOR` (repository collaborator), or
-  - `user.login` matches a built-in trusted bot (`bazel-io` or `bazel-skybot`).
+  - `user.login` matches a built-in trusted bot (`bazel-io` or `bazel-skybot`) or a username listed in `trusted_users`.
   - `CONTRIBUTOR`, `FIRST_TIME_CONTRIBUTOR`, and `NONE` are always scanned.
 - **Manual reviewer bypass:** When a PR has `bypass_label` (default: `presubmit-auto-run`), the PR is treated as trusted and marked `success` without scanning. The label stays active across later pushes to the same PR, so add it only for trusted contributors. For a one-off untrusted PR, unblock the build in Buildkite instead. The action never adds or removes labels.
 - **Untrusted PRs:** Publishes `pending` while scanning, `success` when no security concerns are found, `failure` (plus a PR comment with findings) on concerns or fail-closed guardrails, and `error` on CLI or configuration failures.
@@ -53,6 +53,7 @@ jobs:
 | `pr_number` | *(triggering PR)* | Pull request number to scan. |
 | `status_context` | `bazelci/security-scan` | Commit status context published on the PR head SHA. |
 | `bypass_label` | `presubmit-auto-run` | Manual reviewer label that marks a PR as trusted and skips scanning (`''` disables). |
+| `trusted_users` | `''` | Additional comma- or newline-separated GitHub usernames (such as `dependabot[bot]`) that skip scanning. |
 | `gemini_api_key` | `''` | Gemini API key (untrusted PRs publish `error` if unset). |
 | `gemini_model` | `gemini-4-neon` | Gemini model name. |
 

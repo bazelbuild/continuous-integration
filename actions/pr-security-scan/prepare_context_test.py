@@ -219,12 +219,14 @@ class PrepareContextTest(unittest.TestCase):
         head_sha = self._create_pr_branch(
             "change", lambda: (self.root / "note.txt").write_text("hi\n", encoding="utf-8")
         )
-        for user, assoc, expect_state, expect_should_run in (
-            ("maintainer", "MEMBER", "success", "false"),
-            ("collab-user", "COLLABORATOR", "success", "false"),
-            ("bazel-io", "NONE", "success", "false"),
-            ("contributor", "CONTRIBUTOR", "pending", "true"),
-            ("new-user", "FIRST_TIME_CONTRIBUTOR", "pending", "true"),
+        for user, assoc, expect_state, expect_should_run, extra_trusted in (
+            ("maintainer", "MEMBER", "success", "false", ""),
+            ("collab-user", "COLLABORATOR", "success", "false", ""),
+            ("bazel-io", "NONE", "success", "false", ""),
+            ("Dependabot[bot]", "NONE", "success", "false", "alice, dependabot[bot]\n"),
+            ("alice", "CONTRIBUTOR", "success", "false", "Alice, bob"),
+            ("contributor", "CONTRIBUTOR", "pending", "true", "alice, bob"),
+            ("new-user", "FIRST_TIME_CONTRIBUTOR", "pending", "true", ""),
         ):
             self.output_file.unlink(missing_ok=True)
             pr_info = {
@@ -240,7 +242,9 @@ class PrepareContextTest(unittest.TestCase):
             }
             fake_req, status_calls = self._mock_gh_api(pr_info)
             with patch.dict(
-                os.environ, self._base_env(GEMINI_API_KEY_SET="true"), clear=False
+                os.environ,
+                self._base_env(GEMINI_API_KEY_SET="true", TRUSTED_USERS=extra_trusted),
+                clear=False,
             ), patch.object(scan_common, "gh_api_request", side_effect=fake_req):
                 self.assertEqual(prepare_context.main(), 0)
             self.assertEqual(self._read_outputs()["should_run"], expect_should_run)
@@ -468,6 +472,14 @@ class PrepareContextTest(unittest.TestCase):
         self.assertTrue(scan_common.is_valid_status_context("bazelci/security-scan"))
         self.assertFalse(scan_common.is_valid_status_context("bad\ncontext"))
         self.assertEqual(len(scan_common.truncate_status_description("x" * 200)), 140)
+        self.assertEqual(
+            scan_common.parse_trusted_users("Alice, dependabot[bot]\n  bob_corp "),
+            frozenset({"alice", "dependabot[bot]", "bob_corp"}),
+        )
+        self.assertEqual(scan_common.parse_trusted_users(" , \n "), frozenset())
+        for bad_user in ("@alice", "*", "-leading", "trailing-", "has/slash"):
+            with self.assertRaises(ValueError):
+                scan_common.parse_trusted_users(bad_user)
 
 
 if __name__ == "__main__":
