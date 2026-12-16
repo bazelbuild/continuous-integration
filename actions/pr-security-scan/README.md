@@ -36,14 +36,15 @@ jobs:
     uses: bazelbuild/continuous-integration/.github/workflows/pr-security-scan.yml@<COMMIT_SHA>
     permissions:
       contents: read
-      pull-requests: read
-      issues: write
+      pull-requests: write
       statuses: write
     with:
       pr_number: ${{ inputs.pr_number }}
     secrets:
       gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
 ```
+
+> **Note:** GitHub requires `pull-requests: write` to post comments on pull requests. On repositories where Actions do not need to approve pull requests, turn off **Allow GitHub Actions to create and approve pull requests** in **Settings > Actions > General**.
 
 ### Inputs & Outputs
 
