@@ -140,6 +140,7 @@ class ApplyResultTest(unittest.TestCase):
         comment_body = [c[2]["body"] for c in calls if "/comments" in c[1]][0]
         self.assertIn("`src/help_test.sh:12`", comment_body)
         self.assertNotIn("file://", comment_body)
+        self.assertIn("@bazelbuild/bazel-oss", comment_body)
         self.assertIn("@\u200badmin", comment_body)
         self.assertIn("@\u200bsec", comment_body)
         self.assertIn("@\u200bteam", comment_body)

@@ -234,7 +234,8 @@ def format_concern_comment(*, head_sha, status_context, bypass_label, summary, f
     lines = [
         "## 🛡️ Automated PR Security Scan — Manual Review Required",
         "",
-        f"Commit `{head_sha[:10]}` failed the `{status_context}` check. "
+        f"Commit `{head_sha[:10]}` failed the `{status_context}` check "
+        "(cc @bazelbuild/bazel-oss). "
         f"A repository maintainer can review the changes and {override_hint} "
         "if the PR is safe to run on CI.",
         "",
