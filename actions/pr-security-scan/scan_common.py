@@ -22,6 +22,10 @@ import subprocess
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 PR_NUMBER_RE = re.compile(r"^[1-9]\d*$")
 SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+GITHUB_MENTION_RE = re.compile(
+    r"^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9])?"
+    r"(?:/[A-Za-z0-9](?:[A-Za-z0-9_-]{0,98}[A-Za-z0-9])?)?$"
+)
 
 TRUSTED_AUTHOR_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 TRUSTED_BOTS = frozenset({"bazel-io", "bazel-skybot"})
@@ -51,6 +55,25 @@ def is_valid_label_name(label):
 
 def is_valid_status_context(context):
     return _is_valid_non_control_str(context, MAX_STATUS_CONTEXT_LENGTH)
+
+
+def parse_notify_mentions(raw):
+    """Parses comma- or whitespace-separated GitHub users or org/team slugs into `@handle`s."""
+    if not raw or not str(raw).strip():
+        return ()
+    mentions = []
+    seen = set()
+    for token in re.split(r"[\s,]+", str(raw).strip()):
+        if not token:
+            continue
+        handle = token[1:] if token.startswith("@") else token
+        if not GITHUB_MENTION_RE.fullmatch(handle):
+            raise ValueError(f"Invalid GitHub user or team in notify_on_concern: {token!r}")
+        key = handle.lower()
+        if key not in seen:
+            seen.add(key)
+            mentions.append(f"@{handle}")
+    return tuple(mentions)
 
 
 def truncate_status_description(text):

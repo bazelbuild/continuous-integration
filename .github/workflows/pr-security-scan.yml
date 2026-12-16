@@ -18,6 +18,11 @@ on:
         required: false
         type: string
         default: 'presubmit-auto-run'
+      notify_on_concern:
+        description: 'Optional comma- or newline-separated additional GitHub usernames or org/team slugs to cc in concern comments (@bazelbuild/bazel-oss is always notified)'
+        required: false
+        type: string
+        default: ''
       gemini_model:
         description: 'Gemini model name'
         required: false
@@ -48,8 +53,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      pull-requests: read
-      issues: write
+      pull-requests: write
       statuses: write
     concurrency:
       group: pr-security-scan-${{ inputs.pr_number || github.event.pull_request.number || github.run_id }}-${{ github.event.pull_request.head.sha || 'dispatch' }}
@@ -89,5 +93,6 @@ jobs:
           pr_number: ${{ inputs.pr_number || github.event.pull_request.number }}
           status_context: ${{ inputs.status_context }}
           bypass_label: ${{ inputs.bypass_label }}
+          notify_on_concern: ${{ inputs.notify_on_concern }}
           gemini_api_key: ${{ secrets.gemini_api_key }}
           gemini_model: ${{ inputs.gemini_model }}

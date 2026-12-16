@@ -36,8 +36,7 @@ jobs:
     uses: bazelbuild/continuous-integration/.github/workflows/pr-security-scan.yml@<COMMIT_SHA>
     permissions:
       contents: read
-      pull-requests: read
-      issues: write
+      pull-requests: write
       statuses: write
     with:
       pr_number: ${{ inputs.pr_number }}
@@ -53,6 +52,7 @@ jobs:
 | `pr_number` | *(triggering PR)* | Pull request number to scan. |
 | `status_context` | `bazelci/security-scan` | Commit status context published on the PR head SHA. |
 | `bypass_label` | `presubmit-auto-run` | Manual reviewer label that marks a PR as trusted and skips scanning (`''` disables). |
+| `notify_on_concern` | `''` | Optional comma- or newline-separated additional GitHub usernames or `org/team` slugs to mention in concern comments (`@bazelbuild/bazel-oss` is always notified). |
 | `gemini_api_key` | `''` | Gemini API key (untrusted PRs publish `error` if unset). |
 | `gemini_model` | `gemini-4-neon` | Gemini model name. |
 
