@@ -26,6 +26,10 @@ GITHUB_MENTION_RE = re.compile(
     r"^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9])?"
     r"(?:/[A-Za-z0-9](?:[A-Za-z0-9_-]{0,98}[A-Za-z0-9])?)?$"
 )
+GITHUB_USER_RE = re.compile(
+    r"^(?!.*--)[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9])?(?:\[bot\])?$",
+    re.IGNORECASE | re.ASCII,
+)
 
 TRUSTED_AUTHOR_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 TRUSTED_BOTS = frozenset({"bazel-io", "bazel-skybot"})
@@ -74,6 +78,21 @@ def parse_notify_mentions(raw):
             seen.add(key)
             mentions.append(f"@{handle}")
     return tuple(mentions)
+
+
+def parse_trusted_users(raw):
+    """Parses comma- or whitespace-separated GitHub usernames into a lowercase frozenset."""
+    text = str(raw or "").strip(" \t\r\n")
+    if not text:
+        return frozenset()
+    users = set()
+    for token in re.split(r"[ \t\r\n,]+", text):
+        if not token:
+            continue
+        if not GITHUB_USER_RE.fullmatch(token):
+            raise ValueError(f"Invalid GitHub username in trusted_users: {token!r}")
+        users.add(token.lower())
+    return frozenset(users)
 
 
 def truncate_status_description(text):

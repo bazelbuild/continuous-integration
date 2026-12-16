@@ -37,6 +37,7 @@ from scan_common import (
     is_valid_label_name,
     is_valid_status_context,
     parse_notify_mentions,
+    parse_trusted_users,
     record_outcome,
     sanitize_untrusted_multiline,
     sanitize_untrusted_str,
@@ -433,6 +434,7 @@ def main():
     run_id = os.environ.get("RUN_ID", "").strip()
     status_context = os.environ.get("STATUS_CONTEXT", DEFAULT_STATUS_CONTEXT).strip()
     bypass_label = os.environ.get("BYPASS_LABEL", DEFAULT_BYPASS_LABEL).strip()
+    raw_trusted_users = os.environ.get("TRUSTED_USERS", "")
     gemini_api_key_set = os.environ.get("GEMINI_API_KEY_SET", "").strip().lower() == "true"
 
     if not REPO_RE.fullmatch(repo):
@@ -483,9 +485,9 @@ def main():
     has_bypass_label = bool(bypass_label and bypass_label in existing_labels)
 
     raw_author = str((pr_info.get("user") or {}).get("login") or "")
+    author_type = str((pr_info.get("user") or {}).get("type") or "").strip()
     safe_author = sanitize_untrusted_str(raw_author, max_len=80)
     author_assoc = sanitize_untrusted_str(pr_info.get("author_association") or "", max_len=40).upper()
-    is_trusted = raw_author.strip().lower() in TRUSTED_BOTS or author_assoc in TRUSTED_AUTHOR_ASSOCIATIONS
     run_url = build_run_url(repo, run_id)
 
     if is_labeled_bypass and not has_bypass_label:
@@ -512,7 +514,47 @@ def main():
         )
         return 0
 
-    if is_trusted:
+    try:
+        extra_trusted_users = parse_trusted_users(raw_trusted_users)
+    except ValueError as exc:
+        print(f"Invalid TRUSTED_USERS configuration for PR #{pr_number}: {exc}", file=sys.stderr)
+        try:
+            set_commit_status(
+                repo,
+                head_sha,
+                state="error",
+                context=status_context,
+                description="Invalid trusted_users workflow configuration",
+                target_url=run_url,
+            )
+        except Exception as status_exc:  # pylint: disable=broad-except
+            print(
+                f"Warning: could not publish error commit status on PR #{pr_number}: {status_exc}",
+                file=sys.stderr,
+            )
+        record_outcome(
+            f"❌ Invalid `trusted_users` configuration (`{exc}`)",
+            "CONCERN",
+            status_context,
+            "error",
+            {"should_run": "false", "pr_number": pr_number},
+        )
+        return 1
+
+    author_lower = raw_author.strip().lower()
+    if author_assoc in TRUSTED_AUTHOR_ASSOCIATIONS:
+        trust_source = f"author_association={author_assoc}"
+    elif author_lower in TRUSTED_BOTS:
+        trust_source = "TRUSTED_BOTS"
+    elif author_lower in extra_trusted_users and (
+        not author_lower.endswith("[bot]") or author_type == "Bot"
+    ):
+        trust_source = "trusted_users"
+    else:
+        trust_source = ""
+
+    if trust_source:
+        print(f"Skipping PR #{pr_number}: trusted author {safe_author!r} ({trust_source}).")
         set_commit_status(
             repo,
             head_sha,
@@ -522,7 +564,8 @@ def main():
             target_url=run_url,
         )
         record_outcome(
-            f"✅ Skipped scan for trusted author `{safe_author}` (`{head_sha[:10]}`)",
+            f"✅ Skipped scan for trusted author `{safe_author}` "
+            f"via `{trust_source}` (`{head_sha[:10]}`)",
             "TRUSTED",
             status_context,
             "success",

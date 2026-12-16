@@ -23,6 +23,11 @@ on:
         required: false
         type: string
         default: ''
+      trusted_users:
+        description: 'Comma- or whitespace-separated list of additional GitHub logins that skip scanning. Matched by login (not account ID), so prefer this for bots; GitHub App bots must include the [bot] suffix (e.g. dependabot[bot]).'
+        required: false
+        type: string
+        default: ''
       gemini_model:
         description: 'Gemini model name'
         required: false
@@ -94,5 +99,6 @@ jobs:
           status_context: ${{ inputs.status_context }}
           bypass_label: ${{ inputs.bypass_label }}
           notify_on_concern: ${{ inputs.notify_on_concern }}
+          trusted_users: ${{ inputs.trusted_users }}
           gemini_api_key: ${{ secrets.gemini_api_key }}
           gemini_model: ${{ inputs.gemini_model }}

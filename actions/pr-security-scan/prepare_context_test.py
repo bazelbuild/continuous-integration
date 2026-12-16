@@ -93,6 +93,7 @@ class PrepareContextTest(unittest.TestCase):
             "RUN_ID": "123456",
             "STATUS_CONTEXT": "bazelci/security-scan",
             "BYPASS_LABEL": "presubmit-auto-run",
+            "TRUSTED_USERS": "",
             "GEMINI_API_KEY_SET": "true",
             "GITHUB_OUTPUT": str(self.output_file),
             "GITHUB_STEP_SUMMARY": str(self.summary_file),
@@ -219,14 +220,50 @@ class PrepareContextTest(unittest.TestCase):
         head_sha = self._create_pr_branch(
             "change", lambda: (self.root / "note.txt").write_text("hi\n", encoding="utf-8")
         )
-        for user, assoc, expect_state, expect_should_run in (
-            ("maintainer", "MEMBER", "success", "false"),
-            ("collab-user", "COLLABORATOR", "success", "false"),
-            ("bazel-io", "NONE", "success", "false"),
-            ("contributor", "CONTRIBUTOR", "pending", "true"),
-            ("new-user", "FIRST_TIME_CONTRIBUTOR", "pending", "true"),
+        for (
+            user,
+            user_type,
+            assoc,
+            expect_state,
+            expect_should_run,
+            extra_trusted,
+            expect_source,
+        ) in (
+            ("maintainer", "User", "MEMBER", "success", "false", "", "author_association=MEMBER"),
+            (
+                "collab-user",
+                "User",
+                "COLLABORATOR",
+                "success",
+                "false",
+                "",
+                "author_association=COLLABORATOR",
+            ),
+            ("bazel-io", "User", "NONE", "success", "false", "", "TRUSTED_BOTS"),
+            (
+                "Dependabot[bot]",
+                "Bot",
+                "NONE",
+                "success",
+                "false",
+                "alice, dependabot[bot]\n",
+                "trusted_users",
+            ),
+            (
+                "Dependabot[bot]",
+                "User",
+                "NONE",
+                "pending",
+                "true",
+                "alice, dependabot[bot]\n",
+                "",
+            ),
+            ("alice", "User", "CONTRIBUTOR", "success", "false", "Alice, bob", "trusted_users"),
+            ("contributor", "User", "CONTRIBUTOR", "pending", "true", "alice, bob", ""),
+            ("new-user", "User", "FIRST_TIME_CONTRIBUTOR", "pending", "true", "", ""),
         ):
             self.output_file.unlink(missing_ok=True)
+            self.summary_file.unlink(missing_ok=True)
             pr_info = {
                 "state": "open",
                 "draft": False,
@@ -234,17 +271,21 @@ class PrepareContextTest(unittest.TestCase):
                 "body": "",
                 "base": {"ref": "master", "sha": self.base_sha},
                 "head": {"sha": head_sha},
-                "user": {"login": user},
+                "user": {"login": user, "type": user_type},
                 "author_association": assoc,
                 "labels": [],
             }
             fake_req, status_calls = self._mock_gh_api(pr_info)
             with patch.dict(
-                os.environ, self._base_env(GEMINI_API_KEY_SET="true"), clear=False
+                os.environ,
+                self._base_env(GEMINI_API_KEY_SET="true", TRUSTED_USERS=extra_trusted),
+                clear=False,
             ), patch.object(scan_common, "gh_api_request", side_effect=fake_req):
                 self.assertEqual(prepare_context.main(), 0)
             self.assertEqual(self._read_outputs()["should_run"], expect_should_run)
             self.assertEqual([c["state"] for c in status_calls], [expect_state])
+            if expect_source:
+                self.assertIn(expect_source, self.summary_file.read_text(encoding="utf-8"))
 
     def test_untrusted_pr_publishes_error_on_missing_gemini_key(self):
         pr_info = {
@@ -468,6 +509,44 @@ class PrepareContextTest(unittest.TestCase):
         self.assertTrue(scan_common.is_valid_status_context("bazelci/security-scan"))
         self.assertFalse(scan_common.is_valid_status_context("bad\ncontext"))
         self.assertEqual(len(scan_common.truncate_status_description("x" * 200)), 140)
+        self.assertEqual(
+            scan_common.parse_trusted_users("Alice, Dependabot[BOT]\n  bob_corp carol "),
+            frozenset({"alice", "dependabot[bot]", "bob_corp", "carol"}),
+        )
+        self.assertEqual(scan_common.parse_trusted_users(" , \n "), frozenset())
+        for bad_user in (
+            "@alice",
+            "*",
+            "-leading",
+            "trailing-",
+            "double--hyphen",
+            "has/slash",
+            "\x1f",
+            "alice\x1fbob",
+        ):
+            with self.assertRaises(ValueError):
+                scan_common.parse_trusted_users(bad_user)
+
+    def test_invalid_trusted_users_publishes_error_status(self):
+        pr_info = {
+            "state": "open",
+            "draft": False,
+            "base": {"ref": "master", "sha": self.base_sha},
+            "head": {"sha": self.base_sha},
+            "user": {"login": "external-user"},
+            "author_association": "NONE",
+            "labels": [],
+        }
+        fake_req, status_calls = self._mock_gh_api(pr_info)
+        with patch.dict(
+            os.environ, self._base_env(TRUSTED_USERS="@alice"), clear=False
+        ), patch.object(scan_common, "gh_api_request", side_effect=fake_req):
+            self.assertEqual(prepare_context.main(), 1)
+        out = self._read_outputs()
+        self.assertEqual(out["should_run"], "false")
+        self.assertEqual(out["commit_status"], "error")
+        self.assertEqual([c["state"] for c in status_calls], ["error"])
+        self.assertIn("/actions/runs/123456", status_calls[0]["target_url"])
 
 
 if __name__ == "__main__":

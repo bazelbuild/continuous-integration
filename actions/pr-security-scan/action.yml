@@ -20,6 +20,10 @@ inputs:
     description: 'Optional comma- or newline-separated additional GitHub usernames or org/team slugs to cc in concern comments (@bazelbuild/bazel-oss is always notified)'
     required: false
     default: ''
+  trusted_users:
+    description: 'Comma- or whitespace-separated list of additional GitHub logins that skip scanning. Matched by login (not account ID), so prefer this for bots; GitHub App bots must include the [bot] suffix (e.g. dependabot[bot]).'
+    required: false
+    default: ''
   gemini_api_key:
     description: 'Gemini API key'
     required: false
@@ -55,6 +59,7 @@ runs:
         STATUS_CONTEXT: ${{ inputs.status_context }}
         BYPASS_LABEL: ${{ inputs.bypass_label }}
         NOTIFY_ON_CONCERN: ${{ inputs.notify_on_concern }}
+        TRUSTED_USERS: ${{ inputs.trusted_users }}
       run: |-
         set -euo pipefail
         STATE_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/pr-security-scan.XXXXXX")"
