@@ -485,6 +485,7 @@ def main():
     has_bypass_label = bool(bypass_label and bypass_label in existing_labels)
 
     raw_author = str((pr_info.get("user") or {}).get("login") or "")
+    author_type = str((pr_info.get("user") or {}).get("type") or "").strip()
     safe_author = sanitize_untrusted_str(raw_author, max_len=80)
     author_assoc = sanitize_untrusted_str(pr_info.get("author_association") or "", max_len=40).upper()
     run_url = build_run_url(repo, run_id)
@@ -545,7 +546,9 @@ def main():
         trust_source = f"author_association={author_assoc}"
     elif author_lower in TRUSTED_BOTS:
         trust_source = "TRUSTED_BOTS"
-    elif author_lower in extra_trusted_users:
+    elif author_lower in extra_trusted_users and (
+        not author_lower.endswith("[bot]") or author_type == "Bot"
+    ):
         trust_source = "trusted_users"
     else:
         trust_source = ""

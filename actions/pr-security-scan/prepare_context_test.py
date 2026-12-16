@@ -220,28 +220,47 @@ class PrepareContextTest(unittest.TestCase):
         head_sha = self._create_pr_branch(
             "change", lambda: (self.root / "note.txt").write_text("hi\n", encoding="utf-8")
         )
-        for user, assoc, expect_state, expect_should_run, extra_trusted, expect_source in (
-            ("maintainer", "MEMBER", "success", "false", "", "author_association=MEMBER"),
+        for (
+            user,
+            user_type,
+            assoc,
+            expect_state,
+            expect_should_run,
+            extra_trusted,
+            expect_source,
+        ) in (
+            ("maintainer", "User", "MEMBER", "success", "false", "", "author_association=MEMBER"),
             (
                 "collab-user",
+                "User",
                 "COLLABORATOR",
                 "success",
                 "false",
                 "",
                 "author_association=COLLABORATOR",
             ),
-            ("bazel-io", "NONE", "success", "false", "", "TRUSTED_BOTS"),
+            ("bazel-io", "User", "NONE", "success", "false", "", "TRUSTED_BOTS"),
             (
                 "Dependabot[bot]",
+                "Bot",
                 "NONE",
                 "success",
                 "false",
                 "alice, dependabot[bot]\n",
                 "trusted_users",
             ),
-            ("alice", "CONTRIBUTOR", "success", "false", "Alice, bob", "trusted_users"),
-            ("contributor", "CONTRIBUTOR", "pending", "true", "alice, bob", ""),
-            ("new-user", "FIRST_TIME_CONTRIBUTOR", "pending", "true", "", ""),
+            (
+                "Dependabot[bot]",
+                "User",
+                "NONE",
+                "pending",
+                "true",
+                "alice, dependabot[bot]\n",
+                "",
+            ),
+            ("alice", "User", "CONTRIBUTOR", "success", "false", "Alice, bob", "trusted_users"),
+            ("contributor", "User", "CONTRIBUTOR", "pending", "true", "alice, bob", ""),
+            ("new-user", "User", "FIRST_TIME_CONTRIBUTOR", "pending", "true", "", ""),
         ):
             self.output_file.unlink(missing_ok=True)
             self.summary_file.unlink(missing_ok=True)
@@ -252,7 +271,7 @@ class PrepareContextTest(unittest.TestCase):
                 "body": "",
                 "base": {"ref": "master", "sha": self.base_sha},
                 "head": {"sha": head_sha},
-                "user": {"login": user},
+                "user": {"login": user, "type": user_type},
                 "author_association": assoc,
                 "labels": [],
             }
