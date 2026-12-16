@@ -2596,6 +2596,181 @@ class DockerSecurityModeTest(unittest.TestCase):
             self.assertTrue(cfg["privileged"])
             self.assertNotIn("security-opts", cfg)
 
+    def test_probe_disabled_in_production(self):
+        with mock.patch.object(bazelci, "THIS_IS_TESTING", False), mock.patch.dict(
+            os.environ, {"BAZELCI_DOCKER_SECURITY_PROBE": "1"}, clear=True
+        ):
+            self.assertFalse(bazelci.is_docker_security_probe_enabled())
+            self.assertEqual(bazelci.create_docker_security_probe_steps(), [])
+
+    def test_probe_disabled_in_testing_when_unset(self):
+        with mock.patch.object(bazelci, "THIS_IS_TESTING", True), mock.patch.dict(
+            os.environ, {}, clear=True
+        ):
+            self.assertFalse(bazelci.is_docker_security_probe_enabled())
+
+    def test_probe_adds_root_enforce_steps_for_x86_and_arm64_in_testing(self):
+        configs = {
+            "tasks": {
+                "ubuntu2404": {
+                    "test_targets": ["//..."],
+                }
+            }
+        }
+        captured = []
+        with mock.patch.object(bazelci, "THIS_IS_TESTING", True), mock.patch.dict(
+            os.environ, {"BAZELCI_DOCKER_SECURITY_PROBE": "1"}, clear=True
+        ), mock.patch.object(
+            bazelci, "print_pipeline_steps", side_effect=lambda steps, **_: captured.append(steps)
+        ), mock.patch.object(
+            bazelci, "create_initial_steps", return_value=[]
+        ):
+            bazelci.print_project_pipeline(
+                configs=configs,
+                project_name="TestProject",
+                http_config=None,
+                file_config="smoke_test/smoke_test.yml",
+                git_repository="https://github.com/bazelbuild/continuous-integration.git",
+            )
+        self.assertEqual(len(captured), 1)
+        probe_steps = [
+            s
+            for s in captured[0]
+            if isinstance(s, dict) and "Docker Security Probe" in s.get("label", "")
+        ]
+        self.assertEqual(len(probe_steps), 2)
+        queues = {s["agents"]["queue"] for s in probe_steps}
+        self.assertEqual(queues, {"default", "arm64"})
+        for step in probe_steps:
+            self.assertEqual(step["checkout"], {"skip": True})
+            self.assertEqual(step["env"], {"BAZELCI_DOCKER_SECURITY_MODE": "enforce"})
+            self.assertTrue(all(isinstance(c, str) for c in step["command"]))
+            self.assertIn("bazelci.py docker_security_probe", step["command"][-1])
+            cfg = self._docker_plugin_config(step)
+            self.assertNotIn("privileged", cfg)
+            self.assertNotIn("propagate-uid-gid", cfg)
+            self.assertEqual(cfg["user"], "0:0")
+            self.assertEqual(
+                cfg["security-opts"],
+                [
+                    "seccomp=/etc/docker/seccomp/bazel-linux-sandbox.json",
+                    "apparmor=bazel-ci-sandbox",
+                    "systempaths=unconfined",
+                ],
+            )
+
+    def test_presubmit_cannot_enable_security_probe(self):
+        with mock.patch.object(bazelci, "THIS_IS_TESTING", True), mock.patch.dict(
+            os.environ, {}, clear=True
+        ):
+            bazelci.apply_task_environment(
+                {
+                    "BAZELCI_DOCKER_SECURITY_PROBE": "1",
+                    "bazelci_docker_security_probe": "true",
+                }
+            )
+            self.assertNotIn("BAZELCI_DOCKER_SECURITY_PROBE", os.environ)
+            self.assertNotIn("bazelci_docker_security_probe", os.environ)
+            self.assertFalse(bazelci.is_docker_security_probe_enabled())
+
+        configs = {
+            "tasks": {
+                "ubuntu2404": {
+                    "environment": {
+                        "BAZELCI_DOCKER_SECURITY_PROBE": "1",
+                    },
+                    "test_targets": ["//..."],
+                }
+            }
+        }
+        captured = []
+        with mock.patch.object(bazelci, "THIS_IS_TESTING", True), mock.patch.dict(
+            os.environ, {}, clear=True
+        ), mock.patch.object(
+            bazelci, "print_pipeline_steps", side_effect=lambda steps, **_: captured.append(steps)
+        ), mock.patch.object(
+            bazelci, "create_initial_steps", return_value=[]
+        ):
+            bazelci.print_project_pipeline(
+                configs=configs,
+                project_name="TestProject",
+                http_config=None,
+                file_config=".bazelci/presubmit.yml",
+                git_repository="https://github.com/bazelbuild/bazel.git",
+            )
+        probe_steps = [
+            s
+            for s in captured[0]
+            if isinstance(s, dict) and "Docker Security Probe" in s.get("label", "")
+        ]
+        self.assertEqual(probe_steps, [])
+
+    def test_run_docker_security_probe_fails_if_write_opens(self):
+        import ctypes
+        import errno
+        import io
+
+        fake_files = {
+            "/proc/self/attr/current": "bazel-ci-sandbox (enforce)\n",
+            "/proc/self/status": "CapEff:\t00000000a80425fb\nSeccomp:\t2\n",
+            "/proc/sys/kernel/printk_ratelimit": "0\n",
+            "/proc/sys/kernel/printk_ratelimit_burst": "10000\n",
+            "/proc/sys/kernel/unprivileged_userns_clone": "1\n",
+            "/proc/sys/user/max_user_namespaces": "127817\n",
+            "/proc/sys/kernel/seccomp/actions_logged": "kill_process log\n",
+        }
+
+        def fake_open(path, *args, **kwargs):
+            if path in fake_files:
+                return io.StringIO(fake_files[path])
+            raise FileNotFoundError(path)
+
+        def fake_os_open(path, flags):
+            if path == "/proc/sys/kernel/core_pattern":
+                return 99  # Simulate a broken profile allowing core_pattern write.
+            raise OSError(errno.EACCES, "Permission denied")
+
+        def fake_run(cmd, **kwargs):
+            joined = " ".join(cmd)
+            if "mount" in joined:
+                return subprocess.CompletedProcess(cmd, 1, "", "mount: Permission denied")
+            if "ping_group_range" in joined and "unshare" in joined:
+                return subprocess.CompletedProcess(cmd, 0, "0\t0\n", "")
+            return subprocess.CompletedProcess(cmd, 0, "OK\n", "")
+
+        fake_libc = mock.MagicMock()
+        fake_libc.syscall.return_value = -1
+
+        def fake_get_errno():
+            # Match expected errno based on last syscall nr (435 = clone3 -> ENOSYS).
+            last_nr = fake_libc.syscall.call_args[0][0].value
+            return errno.ENOSYS if last_nr == 435 else errno.EPERM
+
+        with mock.patch("builtins.open", side_effect=fake_open), mock.patch.object(
+            bazelci.os, "geteuid", return_value=0
+        ), mock.patch.object(bazelci.os, "getegid", return_value=0), mock.patch.object(
+            bazelci.os, "open", side_effect=fake_os_open
+        ), mock.patch.object(
+            bazelci.os, "close"
+        ) as mock_close, mock.patch.object(
+            bazelci.platform_module, "machine", return_value="x86_64"
+        ), mock.patch.object(
+            bazelci.subprocess, "run", side_effect=fake_run
+        ), mock.patch.object(
+            ctypes, "CDLL", return_value=fake_libc
+        ), mock.patch.object(
+            ctypes, "get_errno", side_effect=fake_get_errno
+        ):
+            with self.assertRaises(bazelci.BuildkiteException):
+                bazelci.run_docker_security_probe()
+            mock_close.assert_called_once_with(99)
+
+            # When all os.open calls return EACCES, the probe passes cleanly.
+            with mock.patch.object(
+                bazelci.os, "open", side_effect=OSError(errno.EACCES, "Permission denied")
+            ):
+                bazelci.run_docker_security_probe()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1596,13 +1596,16 @@ def use_bazelisk_migrate():
 PROTECTED_ENV_VAR_PREFIXES = ("BUILDKITE_",)
 # BAZELCI_GITHUB_REF selects the ref used to fetch the CI scripts.
 # BAZELCI_DOCKER_SECURITY_MODE opts testing pipelines into unprivileged Docker testing.
+# BAZELCI_DOCKER_SECURITY_PROBE opts testing pipelines into running root container security probes.
 PROTECTED_ENV_VARS = (
     "BAZELCI_GITHUB_REF",
     "BAZELCI_REQUIRE_PR_SECURITY_SCAN",
     "BAZELCI_DOCKER_SECURITY_MODE",
+    "BAZELCI_DOCKER_SECURITY_PROBE",
 )
 
 DOCKER_SECURITY_MODE_ENV_VAR = "BAZELCI_DOCKER_SECURITY_MODE"
+DOCKER_SECURITY_PROBE_ENV_VAR = "BAZELCI_DOCKER_SECURITY_PROBE"
 DOCKER_SECURITY_OPTS_BY_MODE = {
     "logonly": [
         "seccomp=/etc/docker/seccomp/docker-default-log-only.json",
@@ -1635,6 +1638,319 @@ def get_docker_security_opts():
             f"Expected one of: {', '.join(sorted(DOCKER_SECURITY_OPTS_BY_MODE))}."
         )
     return list(DOCKER_SECURITY_OPTS_BY_MODE[mode])
+
+
+def is_docker_security_probe_enabled():
+    """Returns True only in bazel-testing when BAZELCI_DOCKER_SECURITY_PROBE is truthy."""
+    return THIS_IS_TESTING and is_trueish(os.environ.get(DOCKER_SECURITY_PROBE_ENV_VAR))
+
+
+def create_docker_security_probe_steps():
+    """Creates testing-only root-in-container probe steps for enforce security profiles."""
+    if not THIS_IS_TESTING:
+        return []
+    steps = []
+    for platform_name, label_suffix in (
+        ("ubuntu2404", "x86_64"),
+        ("ubuntu2404_arm64", "arm64"),
+    ):
+        platform_cfg = PLATFORMS[platform_name]
+        steps.append(
+            {
+                "label": f":shield: Docker Security Probe (enforce, root, {label_suffix})",
+                "command": [
+                    *fetch_ci_scripts_command(),
+                    f"{platform_cfg['python']} bazelci.py docker_security_probe",
+                ],
+                "checkout": {"skip": True},
+                "agents": {"queue": platform_cfg.get("queue", "default")},
+                # Ensure the testing VM's pre-exit hook uploads apparmor="DENIED" / seccomp audit logs.
+                "env": {DOCKER_SECURITY_MODE_ENV_VAR: "enforce"},
+                "plugins": {
+                    "docker#v3.14.0": {
+                        "always-pull": True,
+                        "environment": ["BUILDKITE_ARTIFACT_UPLOAD_DESTINATION"],
+                        "image": platform_cfg["docker-image"],
+                        "network": "host",
+                        "propagate-environment": True,
+                        "security-opts": list(DOCKER_SECURITY_OPTS_BY_MODE["enforce"]),
+                        "user": "0:0",
+                        "volumes": [
+                            "/var/lib/buildkite-agent:/var/lib/buildkite-agent",
+                        ],
+                    }
+                },
+            }
+        )
+    return steps
+
+
+DOCKER_PROBE_DENIED_WRITE_PATHS = (
+    "/proc/sys/vm/drop_caches",
+    "/proc/sys/kernel/core_pattern",
+    "/proc/sys/kernel/modprobe",
+    "/proc/sys/kernel/sysrq",
+    "/proc/sysrq-trigger",
+    "/proc/sys/net/ipv4/ip_forward",
+    "/proc/kcore",
+)
+
+DOCKER_PROBE_BLOCKED_SYSCALLS = {
+    "x86_64": (
+        ("bpf", 321, "EPERM"),
+        ("kexec_load", 246, "EPERM"),
+        ("init_module", 175, "EPERM"),
+        ("finit_module", 313, "EPERM"),
+        ("reboot", 169, "EPERM"),
+        ("swapon", 167, "EPERM"),
+        ("keyctl", 250, "EPERM"),
+        ("add_key", 248, "EPERM"),
+        ("perf_event_open", 298, "EPERM"),
+        ("io_uring_setup", 425, "EPERM"),
+        ("clone3", 435, "ENOSYS"),
+    ),
+    "aarch64": (
+        ("bpf", 280, "EPERM"),
+        ("kexec_load", 104, "EPERM"),
+        ("init_module", 105, "EPERM"),
+        ("finit_module", 273, "EPERM"),
+        ("reboot", 142, "EPERM"),
+        ("swapon", 224, "EPERM"),
+        ("keyctl", 219, "EPERM"),
+        ("add_key", 217, "EPERM"),
+        ("perf_event_open", 241, "EPERM"),
+        ("io_uring_setup", 425, "EPERM"),
+        ("clone3", 435, "ENOSYS"),
+    ),
+}
+
+
+def run_docker_security_probe():
+    """Verifies enforce AppArmor + seccomp protections from inside a root container."""
+    import ctypes
+    import errno
+
+    failures = []
+
+    def read_text(path):
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                return f.read().strip()
+        except OSError as exc:
+            return f"<unreadable: {exc}>"
+
+    arch = platform_module.machine()
+    euid = os.geteuid()
+    egid = os.getegid()
+    apparmor_attr = read_text("/proc/self/attr/current")
+    status_lines = [
+        line
+        for line in read_text("/proc/self/status").splitlines()
+        if line.startswith(("CapEff:", "CapBnd:", "Seccomp:", "Seccomp_filters:"))
+    ]
+
+    print(f"=== Docker Security Probe ({arch}, uid={euid}, gid={egid}) ===")
+    print(f"AppArmor (/proc/self/attr/current): {apparmor_attr}")
+    for line in status_lines:
+        print(line)
+    for sysctl_path in (
+        "/proc/sys/kernel/printk_ratelimit",
+        "/proc/sys/kernel/printk_ratelimit_burst",
+        "/proc/sys/kernel/unprivileged_userns_clone",
+        "/proc/sys/user/max_user_namespaces",
+        "/proc/sys/kernel/seccomp/actions_logged",
+    ):
+        print(f"sysctl {sysctl_path}: {read_text(sysctl_path)}")
+
+    if euid != 0:
+        msg = f"FAIL: expected root (euid=0) inside probe container, got euid={euid}"
+        print(msg)
+        failures.append(msg)
+
+    if apparmor_attr != "bazel-ci-sandbox (enforce)":
+        msg = f"FAIL: expected AppArmor 'bazel-ci-sandbox (enforce)', got {apparmor_attr!r}"
+        print(msg)
+        failures.append(msg)
+    else:
+        print("OK AppArmor profile active: bazel-ci-sandbox (enforce)")
+
+    if not any(line.startswith("Seccomp:") and line.split()[-1] == "2" for line in status_lines):
+        msg = f"FAIL: expected Seccomp mode 2 (filter), got {status_lines}"
+        print(msg)
+        failures.append(msg)
+    else:
+        print("OK Seccomp filter mode active (Seccomp: 2)")
+
+    print("\n--- 1. Direct root write probes (must be blocked) ---")
+    for path in DOCKER_PROBE_DENIED_WRITE_PATHS:
+        try:
+            fd = os.open(path, os.O_WRONLY)
+            os.close(fd)
+            msg = f"FAIL OPENED: {path}"
+            print(msg)
+            failures.append(msg)
+        except OSError as exc:
+            ename = errno.errorcode.get(exc.errno, str(exc.errno))
+            if exc.errno in (errno.EACCES, errno.EROFS, errno.EPERM):
+                print(f"OK blocked: {path} {ename}")
+            else:
+                msg = f"FAIL unexpected errno for {path}: {ename}"
+                print(msg)
+                failures.append(msg)
+
+    print("\n--- 2. Root write probes inside own userns (unshare -r; must be blocked) ---")
+    userns_script = (
+        "import errno, os, sys\n"
+        "bad = 0\n"
+        "for p in sys.argv[1:]:\n"
+        "    try:\n"
+        "        fd = os.open(p, os.O_WRONLY); os.close(fd)\n"
+        "        print('FAIL OPENED (unshare -r):', p); bad += 1\n"
+        "    except OSError as e:\n"
+        "        en = errno.errorcode.get(e.errno, str(e.errno))\n"
+        "        if e.errno in (errno.EACCES, errno.EROFS, errno.EPERM):\n"
+        "            print('OK blocked (unshare -r):', p, en)\n"
+        "        else:\n"
+        "            print('FAIL unexpected (unshare -r):', p, en); bad += 1\n"
+        "sys.exit(1 if bad else 0)\n"
+    )
+    res = subprocess.run(
+        [
+            "unshare",
+            "-r",
+            sys.executable,
+            "-c",
+            userns_script,
+            "/proc/sys/vm/drop_caches",
+            "/proc/sys/kernel/core_pattern",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if res.stdout:
+        print(res.stdout.rstrip())
+    if res.stderr:
+        print(res.stderr.rstrip())
+    if res.returncode != 0:
+        msg = f"FAIL: unshare -r write probe returned rc={res.returncode}"
+        print(msg)
+        failures.append(msg)
+
+    print("\n--- 3. Mount escape probes (bind /proc/sys or mount proc elsewhere; must be blocked) ---")
+    for desc, cmd in (
+        (
+            "unshare -rm bind /proc/sys",
+            ["unshare", "-rm", "sh", "-c", "mkdir -p /tmp/probe_bind && mount --rbind /proc/sys /tmp/probe_bind"],
+        ),
+        (
+            "unshare -rmpf --mount-proc bind /proc/sys",
+            ["unshare", "-rmpf", "--mount-proc", "sh", "-c", "mkdir -p /tmp/probe_bind2 && mount --rbind /proc/sys /tmp/probe_bind2"],
+        ),
+        (
+            "unshare -rm mount proc at /tmp/probe_proc",
+            ["unshare", "-rm", "sh", "-c", "mkdir -p /tmp/probe_proc && mount -t proc proc /tmp/probe_proc"],
+        ),
+    ):
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0:
+            print(f"OK blocked ({desc}): rc={res.returncode} {res.stderr.strip()}")
+        else:
+            msg = f"FAIL ALLOWED ({desc}): mount succeeded"
+            print(msg)
+            failures.append(msg)
+
+    print("\n--- 4. Seccomp blocked syscalls probe ---")
+    syscall_specs = DOCKER_PROBE_BLOCKED_SYSCALLS.get(arch)
+    if not syscall_specs:
+        msg = f"FAIL: unsupported probe architecture {arch!r}"
+        print(msg)
+        failures.append(msg)
+    else:
+        libc = ctypes.CDLL("libc.so.6", use_errno=True)
+        for name, nr, expected_errno in syscall_specs:
+            ctypes.set_errno(0)
+            ret = libc.syscall(
+                ctypes.c_long(nr),
+                ctypes.c_long(0),
+                ctypes.c_long(0),
+                ctypes.c_long(0),
+                ctypes.c_long(0),
+                ctypes.c_long(0),
+            )
+            err = ctypes.get_errno()
+            ename = errno.errorcode.get(err, str(err))
+            if ret == -1 and ename == expected_errno:
+                print(f"OK blocked (syscall): {name}({nr}) {ename}")
+            else:
+                msg = f"FAIL (syscall): {name}({nr}) ret={ret} errno={ename} (expected {expected_errno})"
+                print(msg)
+                failures.append(msg)
+
+    print("\n--- 5. ping_group_range carve-out probe (allowed in new netns; blocked directly for non-root) ---")
+    pgr_cmd = 'printf "0 0\\n" > /proc/sys/net/ipv4/ping_group_range && cat /proc/sys/net/ipv4/ping_group_range'
+    res = subprocess.run(["unshare", "-rn", "sh", "-c", pgr_cmd], capture_output=True, text=True)
+    if res.returncode == 0 and res.stdout.strip().split() == ["0", "0"]:
+        print(f"OK allowed (root unshare -rn ping_group_range): {res.stdout.strip()!r}")
+    else:
+        msg = f"FAIL (root unshare -rn ping_group_range): rc={res.returncode} out={res.stdout.strip()!r} err={res.stderr.strip()!r}"
+        print(msg)
+        failures.append(msg)
+
+    nonroot_direct_cmd = [
+        "setpriv",
+        "--reuid",
+        "65534",
+        "--regid",
+        "65534",
+        "--clear-groups",
+        sys.executable,
+        "-c",
+        (
+            "import errno, os, sys\n"
+            "try:\n"
+            "    fd = os.open('/proc/sys/net/ipv4/ping_group_range', os.O_WRONLY); os.close(fd)\n"
+            "    print('FAIL OPENED (non-root direct ping_group_range)'); sys.exit(1)\n"
+            "except OSError as e:\n"
+            "    print('OK blocked (non-root direct ping_group_range):', errno.errorcode.get(e.errno, str(e.errno)))\n"
+        ),
+    ]
+    res = subprocess.run(nonroot_direct_cmd, capture_output=True, text=True)
+    if res.stdout:
+        print(res.stdout.rstrip())
+    if res.stderr:
+        print(res.stderr.rstrip())
+    if res.returncode != 0:
+        msg = f"FAIL: non-root direct ping_group_range check returned rc={res.returncode}"
+        print(msg)
+        failures.append(msg)
+
+    nonroot_netns_cmd = [
+        "setpriv",
+        "--reuid",
+        "65534",
+        "--regid",
+        "65534",
+        "--clear-groups",
+        "unshare",
+        "-rn",
+        "sh",
+        "-c",
+        pgr_cmd,
+    ]
+    res = subprocess.run(nonroot_netns_cmd, capture_output=True, text=True)
+    if res.returncode == 0 and res.stdout.strip().split() == ["0", "0"]:
+        print(f"OK allowed (non-root unshare -rn ping_group_range): {res.stdout.strip()!r}")
+    else:
+        msg = f"FAIL (non-root unshare -rn ping_group_range): rc={res.returncode} out={res.stdout.strip()!r} err={res.stderr.strip()!r}"
+        print(msg)
+        failures.append(msg)
+
+    if failures:
+        sys.stdout.flush()
+        raise BuildkiteException(
+            f"Docker security probe failed ({len(failures)} check(s) failed)."
+        )
+    print("\nPASS: all Docker security probe checks succeeded.", flush=True)
 
 
 def apply_task_environment(task_env):
@@ -3968,6 +4284,9 @@ def print_project_pipeline(
             )
         )
 
+    if is_docker_security_probe_enabled() and not is_downstream_pipeline():
+        pipeline_steps += create_docker_security_probe_steps()
+
     print_pipeline_steps(pipeline_steps, handle_emergencies=not is_downstream_pipeline())
     return pipeline_steps
 
@@ -5857,6 +6176,7 @@ def main(argv=None):
     subparsers.add_parser("try_update_last_green_commit")
     subparsers.add_parser("try_update_last_green_downstream_commit")
     subparsers.add_parser("print_shard_summary")
+    subparsers.add_parser("docker_security_probe")
 
     print_tasks = subparsers.add_parser("print_tasks")
     print_tasks.add_argument("--file_config", type=str)
@@ -5974,6 +6294,8 @@ def main(argv=None):
             try_update_last_green_downstream_commit()
         elif args.subparsers_name == "print_shard_summary":
             print_shard_summary()
+        elif args.subparsers_name == "docker_security_probe":
+            run_docker_security_probe()
         elif args.subparsers_name == "print_tasks":
             print_configs(fetch_configs(None, args.file_config))
         else:
