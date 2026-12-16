@@ -133,14 +133,18 @@ class ApplyResultTest(unittest.TestCase):
                 ],
             }
         )
-        with patch.dict(os.environ, self._base_env(), clear=False), patch.object(
+        with patch.dict(
+            os.environ,
+            self._base_env(NOTIFY_ON_CONCERN="bazelbuild/bazel-oss, @alice\nBazelBuild/bazel-oss"),
+            clear=False,
+        ), patch.object(
             scan_common, "gh_api_request", side_effect=fake_req
         ):
             self.assertEqual(apply_result.main(), 0)
         comment_body = [c[2]["body"] for c in calls if "/comments" in c[1]][0]
         self.assertIn("`src/help_test.sh:12`", comment_body)
         self.assertNotIn("file://", comment_body)
-        self.assertIn("@bazelbuild/bazel-oss", comment_body)
+        self.assertIn("(cc @bazelbuild/bazel-oss @alice)", comment_body)
         self.assertIn("@\u200badmin", comment_body)
         self.assertIn("@\u200bsec", comment_body)
         self.assertIn("@\u200bteam", comment_body)
@@ -148,6 +152,20 @@ class ApplyResultTest(unittest.TestCase):
         status_call = [c for c in calls if "/statuses/" in c[1]][0]
         self.assertEqual(status_call[2]["state"], "failure")
         self.assertEqual(status_call[2]["target_url"], "https://github.com/comment/100")
+
+        # No cc suffix when notify_on_concern is empty, and invalid entries raise ValueError.
+        plain_comment = apply_result.format_concern_comment(
+            head_sha=self.head_sha,
+            status_context="bazelci/security-scan",
+            bypass_label="presubmit-auto-run",
+            summary="ok",
+            findings=[],
+            guardrail_reasons=[],
+        )
+        self.assertNotIn("(cc ", plain_comment)
+        for bad in ("@@alice", "*", "a/b/c", "-bad", "bad-", "org/team/"):
+            with self.assertRaises(ValueError):
+                scan_common.parse_notify_mentions(bad)
 
     def test_comment_failure_still_publishes_failure_status(self):
         self._write_stdout(

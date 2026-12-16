@@ -28,6 +28,7 @@ from scan_common import (
     build_run_url,
     is_safe_repo_rel_path,
     is_valid_status_context,
+    parse_notify_mentions,
     record_outcome,
     sanitize_untrusted_str,
     set_commit_status,
@@ -224,18 +225,27 @@ def evaluate_guardrails(context, raw_verdict, confidence, findings, *, envelope=
     return "SAFE", []
 
 
-def format_concern_comment(*, head_sha, status_context, bypass_label, summary, findings, guardrail_reasons):
+def format_concern_comment(
+    *,
+    head_sha,
+    status_context,
+    bypass_label,
+    summary,
+    findings,
+    guardrail_reasons,
+    notify_mentions=(),
+):
     override_hint = (
         f"unblock the build in Buildkite for this commit only, or add the `{bypass_label}` label "
         "for trusted contributors to pass the GitHub check and skip scanning on future commits"
         if bypass_label
         else "unblock the build in Buildkite"
     )
+    cc_suffix = f" (cc {' '.join(notify_mentions)})" if notify_mentions else ""
     lines = [
         "## 🛡️ Automated PR Security Scan — Manual Review Required",
         "",
-        f"Commit `{head_sha[:10]}` failed the `{status_context}` check "
-        "(cc @bazelbuild/bazel-oss). "
+        f"Commit `{head_sha[:10]}` failed the `{status_context}` check{cc_suffix}. "
         f"A repository maintainer can review the changes and {override_hint} "
         "if the PR is safe to run on CI.",
         "",
@@ -290,6 +300,7 @@ def _fail_closed_on_error(repo, pr_number, head_sha, status_context, run_url, ou
 
 def main():
     context, repo, pr_number, head_sha, status_context = _load_validated_context()
+    notify_mentions = parse_notify_mentions(os.environ.get("NOTIFY_ON_CONCERN", ""))
     run_url = build_run_url(repo, context.get("run_id"))
     if os.environ.get("CLI_FAILED", "").strip().lower() == "true":
         _fail_closed_on_error(
@@ -374,6 +385,7 @@ def main():
             summary=summary,
             findings=findings,
             guardrail_reasons=guardrail_reasons,
+            notify_mentions=notify_mentions,
         )
         try:
             comment_url = post_concern_comment(repo, pr_number, comment_body)

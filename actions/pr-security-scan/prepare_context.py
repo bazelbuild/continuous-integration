@@ -36,6 +36,7 @@ from scan_common import (
     is_safe_repo_rel_path,
     is_valid_label_name,
     is_valid_status_context,
+    parse_notify_mentions,
     record_outcome,
     sanitize_untrusted_multiline,
     sanitize_untrusted_str,
@@ -442,6 +443,7 @@ def main():
         raise ValueError(f"Invalid status_context: {status_context!r}")
     if bypass_label and not is_valid_label_name(bypass_label):
         raise ValueError(f"Invalid bypass_label: {bypass_label!r}")
+    parse_notify_mentions(os.environ.get("NOTIFY_ON_CONCERN", ""))
 
     def skip_run(log_msg, summary_msg):
         print(log_msg)

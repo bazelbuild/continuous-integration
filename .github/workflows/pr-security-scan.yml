@@ -18,6 +18,11 @@ on:
         required: false
         type: string
         default: 'presubmit-auto-run'
+      notify_on_concern:
+        description: 'Optional comma- or newline-separated GitHub usernames or org/team slugs to cc in concern comments (empty disables)'
+        required: false
+        type: string
+        default: ''
       gemini_model:
         description: 'Gemini model name'
         required: false
@@ -88,5 +93,6 @@ jobs:
           pr_number: ${{ inputs.pr_number || github.event.pull_request.number }}
           status_context: ${{ inputs.status_context }}
           bypass_label: ${{ inputs.bypass_label }}
+          notify_on_concern: ${{ inputs.notify_on_concern }}
           gemini_api_key: ${{ secrets.gemini_api_key }}
           gemini_model: ${{ inputs.gemini_model }}

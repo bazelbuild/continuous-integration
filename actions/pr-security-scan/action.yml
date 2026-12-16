@@ -16,6 +16,10 @@ inputs:
     description: 'Label that a reviewer can manually add to mark a PR as trusted and skip scanning (empty string disables; never added automatically)'
     required: false
     default: 'presubmit-auto-run'
+  notify_on_concern:
+    description: 'Optional comma- or newline-separated GitHub usernames or org/team slugs to cc in concern comments (empty disables)'
+    required: false
+    default: ''
   gemini_api_key:
     description: 'Gemini API key'
     required: false
@@ -50,6 +54,7 @@ runs:
         PR_NUMBER: ${{ inputs.pr_number }}
         STATUS_CONTEXT: ${{ inputs.status_context }}
         BYPASS_LABEL: ${{ inputs.bypass_label }}
+        NOTIFY_ON_CONCERN: ${{ inputs.notify_on_concern }}
       run: |-
         set -euo pipefail
         STATE_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/pr-security-scan.XXXXXX")"
@@ -158,6 +163,7 @@ runs:
       env:
         GITHUB_TOKEN: ${{ inputs.github_token }}
         SCAN_STATE_DIR: ${{ steps.prepare_context.outputs.state_dir }}
+        NOTIFY_ON_CONCERN: ${{ inputs.notify_on_concern }}
         CLI_FAILED: ${{ (steps.install_agy.outcome != 'success' || steps.gemini_security_scan.outcome != 'success' || steps.gemini_security_scan.outputs.cli_failed != 'false') && 'true' || 'false' }}
       run: |-
         set -euo pipefail
