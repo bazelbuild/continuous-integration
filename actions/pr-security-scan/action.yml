@@ -16,6 +16,10 @@ inputs:
     description: 'Label that a reviewer can manually add to mark a PR as trusted and skip scanning (empty string disables; never added automatically)'
     required: false
     default: 'presubmit-auto-run'
+  notify_on_concern:
+    description: 'Optional comma- or newline-separated additional GitHub usernames or org/team slugs to cc in concern comments (@bazelbuild/bazel-oss is always notified)'
+    required: false
+    default: ''
   trusted_users:
     description: 'Comma- or whitespace-separated list of additional GitHub logins that skip scanning. Matched by login (not account ID), so prefer this for bots; GitHub App bots must include the [bot] suffix (e.g. dependabot[bot]).'
     required: false
@@ -54,6 +58,7 @@ runs:
         PR_NUMBER: ${{ inputs.pr_number }}
         STATUS_CONTEXT: ${{ inputs.status_context }}
         BYPASS_LABEL: ${{ inputs.bypass_label }}
+        NOTIFY_ON_CONCERN: ${{ inputs.notify_on_concern }}
         TRUSTED_USERS: ${{ inputs.trusted_users }}
       run: |-
         set -euo pipefail
@@ -163,6 +168,7 @@ runs:
       env:
         GITHUB_TOKEN: ${{ inputs.github_token }}
         SCAN_STATE_DIR: ${{ steps.prepare_context.outputs.state_dir }}
+        NOTIFY_ON_CONCERN: ${{ inputs.notify_on_concern }}
         CLI_FAILED: ${{ (steps.install_agy.outcome != 'success' || steps.gemini_security_scan.outcome != 'success' || steps.gemini_security_scan.outputs.cli_failed != 'false') && 'true' || 'false' }}
       run: |-
         set -euo pipefail
