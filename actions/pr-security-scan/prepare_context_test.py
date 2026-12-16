@@ -473,13 +473,21 @@ class PrepareContextTest(unittest.TestCase):
         self.assertFalse(scan_common.is_valid_status_context("bad\ncontext"))
         self.assertEqual(len(scan_common.truncate_status_description("x" * 200)), 140)
         self.assertEqual(
-            scan_common.parse_trusted_users("Alice, dependabot[bot]\n  bob_corp "),
-            frozenset({"alice", "dependabot[bot]", "bob_corp"}),
+            scan_common.parse_trusted_users("Alice, Dependabot[BOT]\n  bob_corp carol "),
+            frozenset({"alice", "dependabot[bot]", "bob_corp", "carol"}),
         )
         self.assertEqual(scan_common.parse_trusted_users(" , \n "), frozenset())
-        for bad_user in ("@alice", "*", "-leading", "trailing-", "has/slash"):
+        for bad_user in ("@alice", "*", "-leading", "trailing-", "double--hyphen", "has/slash"):
             with self.assertRaises(ValueError):
                 scan_common.parse_trusted_users(bad_user)
+
+    def test_invalid_trusted_users_fails_before_api_call(self):
+        with patch.dict(
+            os.environ, self._base_env(TRUSTED_USERS="@alice"), clear=False
+        ), patch.object(scan_common, "gh_api_request") as mock_api:
+            with self.assertRaises(ValueError):
+                prepare_context.main()
+        mock_api.assert_not_called()
 
 
 if __name__ == "__main__":

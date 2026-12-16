@@ -19,7 +19,7 @@ on:
         type: string
         default: 'presubmit-auto-run'
       trusted_users:
-        description: 'Comma- or newline-separated list of additional GitHub usernames (including bots like dependabot[bot]) that skip scanning'
+        description: 'Comma- or whitespace-separated list of additional GitHub usernames (including bots like dependabot[bot]) that skip scanning'
         required: false
         type: string
         default: ''

@@ -22,7 +22,10 @@ import subprocess
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 PR_NUMBER_RE = re.compile(r"^[1-9]\d*$")
 SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
-GITHUB_USER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9])?(?:\[bot\])?$")
+GITHUB_USER_RE = re.compile(
+    r"^(?!.*--)[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9])?(?:\[bot\])?$",
+    re.IGNORECASE | re.ASCII,
+)
 
 TRUSTED_AUTHOR_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 TRUSTED_BOTS = frozenset({"bazel-io", "bazel-skybot"})
