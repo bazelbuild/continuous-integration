@@ -2720,7 +2720,9 @@ class DockerSecurityModeTest(unittest.TestCase):
             "/proc/sys/kernel/seccomp/actions_logged": "kill_process log\n",
         }
 
-        def fake_open(path, *args, **kwargs):
+        def fake_open(path, mode="r", *args, **kwargs):
+            if "w" in mode and path == "/tmp/probe_ws/src/pkg/sys/foo.txt":
+                return io.StringIO()
             if path in fake_files:
                 return io.StringIO(fake_files[path])
             raise FileNotFoundError(path)
@@ -2732,7 +2734,7 @@ class DockerSecurityModeTest(unittest.TestCase):
 
         def fake_run(cmd, **kwargs):
             joined = " ".join(cmd)
-            if "mount" in joined:
+            if "mount --rbind /proc/sys" in joined or "probe_sys_evil" in joined or "probe_sys_sub" in joined:
                 return subprocess.CompletedProcess(cmd, 1, "", "mount: Permission denied")
             if "ping_group_range" in joined and "unshare" in joined:
                 return subprocess.CompletedProcess(cmd, 0, "0\t0\n", "")
@@ -2747,6 +2749,8 @@ class DockerSecurityModeTest(unittest.TestCase):
             return errno.ENOSYS if last_nr == 435 else errno.EPERM
 
         with mock.patch("builtins.open", side_effect=fake_open), mock.patch.object(
+            bazelci.os, "makedirs"
+        ), mock.patch.object(bazelci.os, "remove"), mock.patch.object(
             bazelci.os, "geteuid", return_value=0
         ), mock.patch.object(bazelci.os, "getegid", return_value=0), mock.patch.object(
             bazelci.os, "open", side_effect=fake_os_open
@@ -2770,6 +2774,20 @@ class DockerSecurityModeTest(unittest.TestCase):
                 bazelci.os, "open", side_effect=OSError(errno.EACCES, "Permission denied")
             ):
                 bazelci.run_docker_security_probe()
+
+            # When the fresh-proc bypass subprocess fails (e.g. core_pattern opened), probe fails.
+            def fake_run_bypass_fail(cmd, **kwargs):
+                if "sys/kernel/core_pattern" in cmd:
+                    return subprocess.CompletedProcess(cmd, 1, "FAIL OPENED (fresh proc bypass)", "")
+                return fake_run(cmd, **kwargs)
+
+            with mock.patch.object(
+                bazelci.os, "open", side_effect=OSError(errno.EACCES, "Permission denied")
+            ), mock.patch.object(
+                bazelci.subprocess, "run", side_effect=fake_run_bypass_fail
+            ):
+                with self.assertRaises(bazelci.BuildkiteException):
+                    bazelci.run_docker_security_probe()
 
 
 if __name__ == "__main__":

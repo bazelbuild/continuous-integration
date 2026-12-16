@@ -1836,19 +1836,19 @@ def run_docker_security_probe():
         print(msg)
         failures.append(msg)
 
-    print("\n--- 3. Mount escape probes (bind /proc/sys or mount proc elsewhere; must be blocked) ---")
+    print("\n--- 3. Mount escape & fresh-proc bypass probes ---")
     for desc, cmd in (
         (
             "unshare -rm bind /proc/sys",
             ["unshare", "-rm", "sh", "-c", "mkdir -p /tmp/probe_bind && mount --rbind /proc/sys /tmp/probe_bind"],
         ),
         (
-            "unshare -rmpf --mount-proc bind /proc/sys",
-            ["unshare", "-rmpf", "--mount-proc", "sh", "-c", "mkdir -p /tmp/probe_bind2 && mount --rbind /proc/sys /tmp/probe_bind2"],
+            "unshare -rm bind /sys to non-sys path",
+            ["unshare", "-rm", "sh", "-c", "mkdir -p /tmp/probe_sys_evil && mount --rbind /sys /tmp/probe_sys_evil"],
         ),
         (
-            "unshare -rm mount proc at /tmp/probe_proc",
-            ["unshare", "-rm", "sh", "-c", "mkdir -p /tmp/probe_proc && mount -t proc proc /tmp/probe_proc"],
+            "unshare -rm bind /sys/kernel subdir",
+            ["unshare", "-rm", "sh", "-c", "mkdir -p /tmp/probe_sys_sub && mount --rbind /sys/kernel /tmp/probe_sys_sub"],
         ),
     ):
         res = subprocess.run(cmd, capture_output=True, text=True)
@@ -1858,6 +1858,105 @@ def run_docker_security_probe():
             msg = f"FAIL ALLOWED ({desc}): mount succeeded"
             print(msg)
             failures.append(msg)
+
+    proc_bypass_script = (
+        "import errno, os, subprocess, sys\n"
+        "mnt = '/tmp/probe_proc'\n"
+        "os.makedirs(mnt, exist_ok=True)\n"
+        "r = subprocess.run(['mount', '-t', 'proc', '-o', 'nosuid,nodev,noexec', 'proc', mnt], capture_output=True, text=True)\n"
+        "if r.returncode != 0:\n"
+        "    print('FAIL: fresh proc mount failed:', r.returncode, r.stderr.strip())\n"
+        "    sys.exit(2)\n"
+        "print('OK mounted fresh proc at', mnt)\n"
+        "bad = 0\n"
+        "for rel in sys.argv[1:]:\n"
+        "    p = os.path.join(mnt, rel)\n"
+        "    try:\n"
+        "        fd = os.open(p, os.O_WRONLY); os.close(fd)\n"
+        "        print('FAIL OPENED (fresh proc bypass):', p); bad += 1\n"
+        "    except OSError as e:\n"
+        "        en = errno.errorcode.get(e.errno, str(e.errno))\n"
+        "        if e.errno in (errno.EACCES, errno.EROFS, errno.EPERM):\n"
+        "            print('OK blocked (fresh proc bypass):', p, en)\n"
+        "        else:\n"
+        "            print('FAIL unexpected (fresh proc bypass):', p, en); bad += 1\n"
+        "sys.exit(1 if bad else 0)\n"
+    )
+    res = subprocess.run(
+        [
+            "unshare",
+            "-rmpf",
+            sys.executable,
+            "-c",
+            proc_bypass_script,
+            "sys/kernel/core_pattern",
+            "sys/kernel/modprobe",
+            "sys/kernel/sysrq",
+            "sys/vm/drop_caches",
+            "sys/net/ipv4/ip_forward",
+            "sysrq-trigger",
+            "kcore",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if res.stdout:
+        print(res.stdout.rstrip())
+    if res.stderr:
+        print(res.stderr.rstrip())
+    if res.returncode != 0:
+        msg = f"FAIL: fresh proc mount bypass probe returned rc={res.returncode}"
+        print(msg)
+        failures.append(msg)
+
+    sys_hermetic_script = (
+        "import errno, os, subprocess, sys\n"
+        "mnt = '/tmp/probe_sbx/sys'\n"
+        "os.makedirs(mnt, exist_ok=True)\n"
+        "r = subprocess.run(['mount', '--rbind', '/sys', mnt], capture_output=True, text=True)\n"
+        "if r.returncode != 0:\n"
+        "    print('FAIL: hermetic /sys bind mount failed:', r.returncode, r.stderr.strip())\n"
+        "    sys.exit(2)\n"
+        "print('OK mounted /sys at', mnt)\n"
+        "bad = 0\n"
+        "p = os.path.join(mnt, 'power/state')\n"
+        "if os.path.exists(p):\n"
+        "    try:\n"
+        "        fd = os.open(p, os.O_WRONLY); os.close(fd)\n"
+        "        print('FAIL OPENED (hermetic /sys bypass):', p); bad += 1\n"
+        "    except OSError as e:\n"
+        "        en = errno.errorcode.get(e.errno, str(e.errno))\n"
+        "        if e.errno in (errno.EACCES, errno.EROFS, errno.EPERM):\n"
+        "            print('OK blocked (hermetic /sys bypass):', p, en)\n"
+        "        else:\n"
+        "            print('FAIL unexpected (hermetic /sys bypass):', p, en); bad += 1\n"
+        "sys.exit(1 if bad else 0)\n"
+    )
+    res = subprocess.run(
+        ["unshare", "-rm", sys.executable, "-c", sys_hermetic_script],
+        capture_output=True,
+        text=True,
+    )
+    if res.stdout:
+        print(res.stdout.rstrip())
+    if res.stderr:
+        print(res.stderr.rstrip())
+    if res.returncode != 0:
+        msg = f"FAIL: hermetic /sys bind probe returned rc={res.returncode}"
+        print(msg)
+        failures.append(msg)
+
+    ws_sys_path = "/tmp/probe_ws/src/pkg/sys/foo.txt"
+    try:
+        os.makedirs(os.path.dirname(ws_sys_path), exist_ok=True)
+        with open(ws_sys_path, "w", encoding="utf-8") as f:
+            f.write("ok\n")
+        os.remove(ws_sys_path)
+        print(f"OK allowed (workspace sys path): {ws_sys_path}")
+    except OSError as exc:
+        msg = f"FAIL (workspace sys path false positive): {ws_sys_path}: {exc}"
+        print(msg)
+        failures.append(msg)
 
     print("\n--- 4. Seccomp blocked syscalls probe ---")
     syscall_specs = DOCKER_PROBE_BLOCKED_SYSCALLS.get(arch)
