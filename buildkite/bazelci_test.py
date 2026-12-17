@@ -2924,6 +2924,29 @@ class DockerSecurityModeTest(unittest.TestCase):
                 f"Unexpected mirror deny false positive on {allowed_path}",
             )
 
+    def test_print_bazel_version_info_disables_lockfile_in_downstream(self):
+        with mock.patch.dict(os.environ, {"BAZELCI_DOWNSTREAM_PIPELINE": "true"}, clear=False), \
+            mock.patch.object(
+                bazelci, "execute_command_and_get_output", return_value="Build label: 10.0.0-pre\n"
+            ), mock.patch.object(bazelci, "execute_command") as mock_exec:
+            version = bazelci.print_bazel_version_info("bazel", "ubuntu2404")
+
+        self.assertEqual(version, "10.0.0-pre")
+        info_cmd = mock_exec.call_args[0][0]
+        self.assertEqual(info_cmd[-2:], ["info", "--lockfile_mode=off"])
+
+    def test_print_bazel_version_info_keeps_default_lockfile_outside_downstream(self):
+        env_patch = {k: v for k, v in os.environ.items() if k != "BAZELCI_DOWNSTREAM_PIPELINE"}
+        with mock.patch.dict(os.environ, env_patch, clear=True), mock.patch.object(
+            bazelci, "execute_command_and_get_output", return_value="Build label: 9.3.3\n"
+        ), mock.patch.object(bazelci, "execute_command") as mock_exec:
+            version = bazelci.print_bazel_version_info("bazel", "ubuntu2404")
+
+        self.assertEqual(version, "9.3.3")
+        info_cmd = mock_exec.call_args[0][0]
+        self.assertEqual(info_cmd[-1], "info")
+        self.assertNotIn("--lockfile_mode=off", info_cmd)
+
 
 class DownstreamSkipTasksTest(unittest.TestCase):
     _BINARY_TASKS = {

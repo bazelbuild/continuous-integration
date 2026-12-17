@@ -2601,9 +2601,13 @@ def print_bazel_version_info(bazel_binary, platform):
     version_output = execute_command_and_get_output(
         [bazel_binary] + common_startup_flags() + ["--nosystem_rc", "--nohome_rc", "version"]
     )
-    execute_command(
-        [bazel_binary] + common_startup_flags() + ["--nosystem_rc", "--nohome_rc", "info"]
-    )
+    info_cmd = [bazel_binary] + common_startup_flags() + ["--nosystem_rc", "--nohome_rc", "info"]
+    if is_downstream_pipeline():
+        # Avoid rewriting MODULE.bazel.lock when running a different Bazel version
+        # (e.g. Bazel@HEAD with a newer lockFileVersion), which would drop extension
+        # facts before build/test steps run.
+        info_cmd.append("--lockfile_mode=off")
+    execute_command(info_cmd)
 
     match = BUILD_LABEL_PATTERN.search(version_output)
     return match.group(1) if match else "unreleased binary"
