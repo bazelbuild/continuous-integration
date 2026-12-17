@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 import bcr_presubmit as code_under_test
 import unittest
+from unittest import mock
 
 
 class BazelMajorVersionTest(unittest.TestCase):
@@ -133,6 +134,76 @@ class BcrPresubmitValidationTest(unittest.TestCase):
 
         with self.assertRaises(code_under_test.BcrPipelineException):
             code_under_test.validate_no_symlinks_in_modules()
+
+
+class AddPresubmitJobsSkipTasksTest(unittest.TestCase):
+    _TASK_CONFIGS = {
+        "verify_linux": {"name": "Linux", "platform": "ubuntu2404"},
+        "verify_arm64": {"name": "Linux ARM64", "platform": "ubuntu2004_arm64"},
+        "verify_macos": {"name": "macOS", "platform": "macos"},
+        "macos_arm64": {"name": "macOS ARM64"},
+        "verify_windows": {"name": "Windows", "platform": "windows"},
+        "windows_arm64": {"name": "Windows ARM64"},
+    }
+
+    def test_skips_matching_platforms_and_applies_enforce_docker_opts(self):
+        steps = []
+        with mock.patch.object(code_under_test.bazelci, "THIS_IS_TESTING", True), mock.patch.dict(
+            os.environ,
+            {
+                "CI_SKIP_TASKS": "macos,macos_arm64,windows,windows_arm64",
+                "BAZELCI_DOCKER_SECURITY_MODE": "enforce",
+            },
+            clear=False,
+        ):
+            code_under_test.add_presubmit_jobs(
+                "re2",
+                "2025-08-12",
+                self._TASK_CONFIGS,
+                steps,
+                overwrite_bazel_version="7.7.3",
+            )
+
+        self.assertEqual(len(steps), 2)
+        queues = [s["agents"]["queue"] for s in steps]
+        self.assertEqual(queues, ["default", "arm64"])
+        for step in steps:
+            docker_cfg = step["plugins"]["docker#v3.14.0"]
+            self.assertNotIn("privileged", docker_cfg)
+            self.assertEqual(
+                docker_cfg["security-opts"],
+                [
+                    "seccomp=/etc/docker/seccomp/bazel-linux-sandbox.json",
+                    "apparmor=bazel-ci-sandbox",
+                    "systempaths=unconfined",
+                ],
+            )
+
+    def test_skips_by_task_id_and_original_platform(self):
+        steps = []
+        task_configs = {
+            "custom_centos": {"name": "CentOS", "platform": "centos7"},
+            "custom_skip_id": {"name": "Ubuntu", "platform": "ubuntu2404"},
+            "keep_me": {"name": "Debian", "platform": "debian11"},
+        }
+        with mock.patch.dict(
+            os.environ,
+            {"CI_SKIP_TASKS": "centos7,custom_skip_id"},
+            clear=False,
+        ):
+            code_under_test.add_presubmit_jobs("rules_cc", "0.2.4", task_configs, steps)
+
+        self.assertEqual(len(steps), 1)
+        self.assertIn("Debian", steps[0]["label"])
+
+    def test_unchanged_when_skip_tasks_empty(self):
+        steps = []
+        env = dict(os.environ)
+        env.pop("CI_SKIP_TASKS", None)
+        with mock.patch.dict(os.environ, env, clear=True):
+            code_under_test.add_presubmit_jobs("re2", "2025-08-12", self._TASK_CONFIGS, steps)
+
+        self.assertEqual(len(steps), len(self._TASK_CONFIGS))
 
 
 if __name__ == "__main__":

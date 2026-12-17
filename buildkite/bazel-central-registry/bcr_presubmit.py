@@ -171,8 +171,12 @@ def get_test_module_task_config(module_name, module_version, bazel_version=None)
 
 
 def add_presubmit_jobs(module_name, module_version, task_configs, pipeline_steps, is_test_module=False, overwrite_bazel_version=None, low_priority=False):
+    skip_tasks = set(bazelci.get_skip_tasks())
     for task_id, task_config in task_configs.items():
+        original_platform = bazelci.get_platform_for_task(task_id, task_config)
         platform_name = get_platform(task_id, task_config)
+        if task_id in skip_tasks or platform_name in skip_tasks or original_platform in skip_tasks:
+            continue
         platform_label = bazelci.PLATFORMS[platform_name]["emoji-name"]
         task_name = task_config.get("name", "")
         label = f"{module_name}@{module_version} - {platform_label} - {task_name}"
