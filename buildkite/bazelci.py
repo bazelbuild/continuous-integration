@@ -4185,7 +4185,16 @@ def print_project_pipeline(
     if is_git_on_borg_repo(buildkite_repo):
         show_gerrit_review_link(buildkite_repo, pipeline_steps)
 
-    task_configs = filter_tasks_that_should_be_skipped(task_configs, pipeline_steps)
+    is_downstream = is_downstream_pipeline() or use_but
+    skipped_by_env = []
+    task_configs = filter_tasks_that_should_be_skipped(
+        task_configs,
+        pipeline_steps,
+        allow_empty=is_downstream,
+        warn_unmatched=not is_downstream,
+        annotate=not is_downstream,
+        skipped_tasks=skipped_by_env if is_downstream else None,
+    )
 
     # Skip Buildifier & Mintlify when we test downstream projects.
     if not is_downstream_pipeline():
@@ -4201,11 +4210,20 @@ def print_project_pipeline(
             )
 
     # In Bazel Downstream Project pipelines, we should test the project at the last green commit.
-    if is_downstream_pipeline() and not git_commit:
+    if is_downstream_pipeline() and not git_commit and task_configs:
         git_commit = get_last_green_commit(project_name)
 
     config_hashes = set()
     skipped_downstream_tasks = []
+    for task, task_config in skipped_by_env:
+        platform = get_platform_for_task(task, task_config)
+        task_name = task_config.get("name")
+        label = (
+            create_label(platform, project_name, task_name=task_name)
+            if platform in PLATFORMS
+            else ("{}: {}".format(project_name, task) if project_name else task)
+        )
+        skipped_downstream_tasks.append("{}: Skipped via {}.".format(label, SKIP_TASKS_ENV_VAR))
     has_sharded_task = False
     task_steps = []
     for task, task_config in task_configs.items():
@@ -5056,50 +5074,69 @@ def bazel_build_step(
     return step
 
 
-def filter_tasks_that_should_be_skipped(task_configs, pipeline_steps):
+def filter_tasks_that_should_be_skipped(
+    task_configs,
+    pipeline_steps,
+    allow_empty=False,
+    warn_unmatched=True,
+    annotate=True,
+    skipped_tasks=None,
+):
     skip_tasks = get_skip_tasks()
     if not skip_tasks:
         return task_configs
 
+    task_configs = dict(task_configs)
     actually_skipped = []
-    skip_tasks = set(skip_tasks)
+    skip_set = set(skip_tasks)
+    matched_skip = set()
     for task in list(task_configs.keys()):
-        if task in skip_tasks:
+        task_config = task_configs[task]
+        platform = get_platform_for_task(task, task_config)
+        if task in skip_set or platform in skip_set:
             actually_skipped.append(task)
+            if skipped_tasks is not None:
+                skipped_tasks.append((task, task_config))
             del task_configs[task]
-            skip_tasks.remove(task)
+            if task in skip_set:
+                matched_skip.add(task)
+            if platform in skip_set:
+                matched_skip.add(platform)
 
-    if not task_configs:
+    unmatched_skip = sorted(skip_set - matched_skip)
+
+    if not task_configs and not allow_empty:
         raise BuildkiteException(
             "Nothing to do since all tasks in the configuration should be skipped."
         )
 
-    annotations = []
-    if actually_skipped:
-        annotations.append(
-            ("info", "Skipping the following task(s): {}".format(", ".join(actually_skipped)))
-        )
-
-    if skip_tasks:
-        annotations.append(
-            (
-                "warning",
-                (
-                    "The following tasks should have been skipped, "
-                    "but were not part of the configuration: {}"
-                ).format(", ".join(skip_tasks)),
+    if annotate:
+        annotations = []
+        if actually_skipped:
+            annotations.append(
+                ("info", "Skipping the following task(s): {}".format(", ".join(actually_skipped)))
             )
-        )
 
-    if annotations:
-        print_skip_task_annotations(annotations, pipeline_steps)
+        if warn_unmatched and unmatched_skip:
+            annotations.append(
+                (
+                    "warning",
+                    (
+                        "The following tasks should have been skipped, "
+                        "but were not part of the configuration: {}"
+                    ).format(", ".join(unmatched_skip)),
+                )
+            )
+
+        if annotations:
+            print_skip_task_annotations(annotations, pipeline_steps)
 
     return task_configs
 
 
 def get_skip_tasks():
     value = os.getenv(SKIP_TASKS_ENV_VAR, "")
-    return [v for v in value.split(",") if v]
+    return [v.strip() for v in value.split(",") if v.strip()]
 
 
 def print_skip_task_annotations(annotations, pipeline_steps):
@@ -5282,6 +5319,7 @@ def print_bazel_downstream_pipeline(
     if not use_bazelisk_migrate():
         if not task_configs:
             raise BuildkiteException("Bazel downstream pipeline configuration is empty.")
+        task_configs = filter_tasks_that_should_be_skipped(task_configs, pipeline_steps)
         for task, task_config in task_configs.items():
             pipeline_steps.append(
                 bazel_build_step(
@@ -5343,6 +5381,7 @@ def print_bazel_downstream_pipeline(
     if (
         not test_disabled_projects
         and not use_bazelisk_migrate()
+        and not get_skip_tasks()
         and current_branch_is_main_branch()
     ):
         # Only update the last green downstream commit in the regular Bazel@HEAD + Downstream pipeline.

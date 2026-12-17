@@ -2790,5 +2790,283 @@ class DockerSecurityModeTest(unittest.TestCase):
                     bazelci.run_docker_security_probe()
 
 
+class DownstreamSkipTasksTest(unittest.TestCase):
+    _BINARY_TASKS = {
+        "rockylinux8": {},
+        "rockylinux8_arm64": {},
+        "ubuntu2204": {},
+        "ubuntu2404": {},
+        "macos": {},
+        "macos_arm64": {},
+        "windows": {},
+        "windows_arm64": {},
+    }
+
+    _TEST_PROJECTS = {
+        "RulesFoo": {
+            "git_repository": "https://github.com/bazelbuild/rules_foo.git",
+            "file_config": ".bazelci/presubmit.yml",
+            "pipeline_slug": "rules-foo",
+        }
+    }
+
+    def test_downstream_pipeline_skips_matching_binary_tasks(self):
+        captured = []
+        with mock.patch.dict(
+            os.environ,
+            {
+                "CI_SKIP_TASKS": "macos, macos_arm64, windows, windows_arm64",
+                "BUILDKITE_BRANCH": "master",
+                "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "master",
+            },
+            clear=True,
+        ), mock.patch.dict(bazelci.DOWNSTREAM_PROJECTS, self._TEST_PROJECTS, clear=True), mock.patch.object(
+            bazelci, "print_disabled_projects_info_box_step", return_value=None
+        ), mock.patch.object(
+            bazelci, "print_pipeline_steps", side_effect=lambda steps, **_: captured.append(steps)
+        ):
+            bazelci.print_bazel_downstream_pipeline(
+                task_configs=dict(self._BINARY_TASKS),
+                http_config=None,
+                file_config=".bazelci/build_bazel_binaries.yml",
+                test_disabled_projects=False,
+                notify=False,
+            )
+
+        self.assertEqual(len(captured), 1)
+        steps = captured[0]
+        build_labels = [
+            s["label"] for s in steps if isinstance(s, dict) and s.get("label", "").startswith("Build Bazel")
+        ]
+        self.assertEqual(
+            build_labels,
+            [
+                bazelci.create_label("rockylinux8", "Bazel", build_only=True),
+                bazelci.create_label("rockylinux8_arm64", "Bazel", build_only=True),
+                bazelci.create_label("ubuntu2204", "Bazel", build_only=True),
+                bazelci.create_label("ubuntu2404", "Bazel", build_only=True),
+            ],
+        )
+        # Wait barrier and downstream Setup step are preserved; last-green update is skipped.
+        self.assertIn("wait", steps)
+        labels = [s["label"] for s in steps if isinstance(s, dict) and "label" in s]
+        self.assertIn("Setup RulesFoo", labels)
+        self.assertIn(":pipeline: Print information about skipped tasks", labels)
+        self.assertNotIn("Try Update Last Green Downstream Commit", labels)
+
+    def test_downstream_pipeline_unchanged_when_skip_tasks_empty(self):
+        captured = []
+        with mock.patch.dict(
+            os.environ,
+            {
+                "BUILDKITE_BRANCH": "master",
+                "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "master",
+            },
+            clear=True,
+        ), mock.patch.dict(bazelci.DOWNSTREAM_PROJECTS, self._TEST_PROJECTS, clear=True), mock.patch.object(
+            bazelci, "print_disabled_projects_info_box_step", return_value=None
+        ), mock.patch.object(
+            bazelci, "print_pipeline_steps", side_effect=lambda steps, **_: captured.append(steps)
+        ):
+            bazelci.print_bazel_downstream_pipeline(
+                task_configs=dict(self._BINARY_TASKS),
+                http_config=None,
+                file_config=".bazelci/build_bazel_binaries.yml",
+                test_disabled_projects=False,
+                notify=False,
+            )
+
+        steps = captured[0]
+        build_labels = [
+            s["label"] for s in steps if isinstance(s, dict) and s.get("label", "").startswith("Build Bazel")
+        ]
+        self.assertEqual(len(build_labels), len(self._BINARY_TASKS))
+        labels = [s["label"] for s in steps if isinstance(s, dict) and "label" in s]
+        self.assertNotIn(":pipeline: Print information about skipped tasks", labels)
+        self.assertIn("Try Update Last Green Downstream Commit", labels)
+
+    def test_downstream_pipeline_raises_if_all_binary_tasks_skipped(self):
+        with mock.patch.dict(
+            os.environ,
+            {
+                "CI_SKIP_TASKS": "rockylinux8,macos",
+                "BUILDKITE_BRANCH": "master",
+                "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "master",
+            },
+            clear=True,
+        ), mock.patch.object(
+            bazelci, "print_disabled_projects_info_box_step", return_value=None
+        ):
+            with self.assertRaises(bazelci.BuildkiteException):
+                bazelci.print_bazel_downstream_pipeline(
+                    task_configs={"rockylinux8": {}, "macos": {}},
+                    http_config=None,
+                    file_config=".bazelci/build_bazel_binaries.yml",
+                    test_disabled_projects=False,
+                    notify=False,
+                )
+
+    def test_downstream_project_pipeline_skips_by_platform_and_task_name(self):
+        captured = []
+        configs = {
+            "tasks": {
+                "ubuntu2404": {"build_targets": ["//..."]},
+                "ubuntu_rbe": {"platform": "rbe_ubuntu2204", "build_targets": ["//..."]},
+                "macos": {"build_targets": ["//..."]},
+                "macos_bzlmod": {"platform": "macos", "name": "Bzlmod", "build_targets": ["//..."]},
+                "win_custom": {"platform": "windows", "build_targets": ["//..."]},
+            }
+        }
+        with mock.patch.dict(
+            os.environ,
+            {
+                "BAZELCI_DOWNSTREAM_PIPELINE": "true",
+                "CI_SKIP_TASKS": "macos,macos_arm64,windows,windows_arm64",
+                "BUILDKITE_BRANCH": "master",
+                "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "master",
+            },
+            clear=True,
+        ), mock.patch.object(
+            bazelci, "get_last_green_commit", return_value="deadbeef"
+        ), mock.patch.object(
+            bazelci, "print_pipeline_steps", side_effect=lambda steps, **_: captured.append(steps)
+        ):
+            steps = bazelci.print_project_pipeline(
+                configs=configs,
+                project_name="RulesFoo",
+                http_config=None,
+                file_config=".bazelci/presubmit.yml",
+                git_repository="https://github.com/bazelbuild/rules_foo.git",
+                use_but=True,
+            )
+
+        self.assertEqual(len(captured), 1)
+        runner_labels = [
+            s["label"]
+            for s in steps
+            if isinstance(s, dict) and s.get("label", "").startswith("RulesFoo")
+        ]
+        self.assertEqual(
+            runner_labels,
+            [
+                bazelci.create_label("ubuntu2404", "RulesFoo"),
+                bazelci.create_label("rbe_ubuntu2204", "RulesFoo"),
+            ],
+        )
+        # Skipped tasks go into the shared downstream annotation with no unmatched warning spam.
+        annotation_steps = [
+            s for s in steps if isinstance(s, dict) and "skipped tasks" in s.get("label", "")
+        ]
+        self.assertEqual(len(annotation_steps), 1)
+        joined_cmds = "\n".join(annotation_steps[0]["command"])
+        self.assertIn("ctx-skipped_downstream_tasks", joined_cmds)
+        self.assertNotIn("--style=warning", joined_cmds)
+
+    def test_downstream_project_pipeline_allows_all_tasks_skipped(self):
+        captured = []
+        configs = {
+            "tasks": {
+                "ios_test": {"platform": "macos_arm64", "build_targets": ["//..."]},
+                "win_test": {"platform": "windows", "build_targets": ["//..."]},
+            }
+        }
+        with mock.patch.dict(
+            os.environ,
+            {
+                "BAZELCI_DOWNSTREAM_PIPELINE": "true",
+                "CI_SKIP_TASKS": "macos,macos_arm64,windows,windows_arm64",
+                "BUILDKITE_BRANCH": "master",
+                "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "master",
+            },
+            clear=True,
+        ), mock.patch.object(
+            bazelci, "get_last_green_commit"
+        ) as mock_last_green, mock.patch.object(
+            bazelci, "print_pipeline_steps", side_effect=lambda steps, **_: captured.append(steps)
+        ):
+            steps = bazelci.print_project_pipeline(
+                configs=configs,
+                project_name="RulesApple",
+                http_config=None,
+                file_config=".bazelci/presubmit.yml",
+                git_repository="https://github.com/bazelbuild/rules_apple.git",
+                use_but=True,
+            )
+
+        mock_last_green.assert_not_called()
+        self.assertEqual(len(captured), 1)
+        # No runner steps, only the skipped-tasks info annotation step.
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(steps[0]["label"], ":pipeline: Print information about skipped tasks")
+
+    def test_downstream_project_pipeline_linux_only_emits_no_skip_step(self):
+        captured = []
+        configs = {"tasks": {"ubuntu2404": {"build_targets": ["//..."]}}}
+        with mock.patch.dict(
+            os.environ,
+            {
+                "BAZELCI_DOWNSTREAM_PIPELINE": "true",
+                "CI_SKIP_TASKS": "macos,macos_arm64,windows,windows_arm64",
+                "BUILDKITE_BRANCH": "master",
+                "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "master",
+            },
+            clear=True,
+        ), mock.patch.object(
+            bazelci, "get_last_green_commit", return_value="deadbeef"
+        ), mock.patch.object(
+            bazelci, "print_pipeline_steps", side_effect=lambda steps, **_: captured.append(steps)
+        ):
+            steps = bazelci.print_project_pipeline(
+                configs=configs,
+                project_name="LinuxOnly",
+                http_config=None,
+                file_config=".bazelci/presubmit.yml",
+                git_repository="https://github.com/bazelbuild/linux_only.git",
+                use_but=True,
+            )
+
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(steps[0]["label"], bazelci.create_label("ubuntu2404", "LinuxOnly"))
+
+    def test_non_downstream_project_pipeline_still_raises_if_all_skipped(self):
+        configs = {"tasks": {"macos_test": {"platform": "macos", "build_targets": ["//..."]}}}
+        with mock.patch.dict(
+            os.environ,
+            {
+                "CI_SKIP_TASKS": "macos",
+                "BUILDKITE_BRANCH": "master",
+                "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "master",
+            },
+            clear=True,
+        ):
+            with self.assertRaises(bazelci.BuildkiteException):
+                bazelci.print_project_pipeline(
+                    configs=configs,
+                    project_name="SingleProject",
+                    http_config=None,
+                    file_config=".bazelci/presubmit.yml",
+                    git_repository="https://github.com/bazelbuild/single.git",
+                    use_but=False,
+                )
+
+    def test_filter_tasks_matches_multiple_tasks_on_same_platform_without_warning(self):
+        pipeline_steps = []
+        task_configs = {
+            "ubuntu2404": {},
+            "macos_a": {"platform": "macos"},
+            "macos_b": {"platform": "macos"},
+        }
+        with mock.patch.dict(os.environ, {"CI_SKIP_TASKS": "macos"}, clear=True):
+            remaining = bazelci.filter_tasks_that_should_be_skipped(task_configs, pipeline_steps)
+
+        self.assertEqual(list(remaining.keys()), ["ubuntu2404"])
+        # Original dict was not mutated.
+        self.assertEqual(len(task_configs), 3)
+        self.assertEqual(len(pipeline_steps), 1)
+        cmds = "\n".join(pipeline_steps[0]["command"])
+        self.assertIn("macos_a, macos_b", cmds)
+        self.assertNotIn("--style=warning", cmds)
+
+
 if __name__ == "__main__":
     unittest.main()
