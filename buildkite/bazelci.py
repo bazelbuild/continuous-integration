@@ -1839,6 +1839,14 @@ def run_docker_security_probe():
     print("\n--- 3. Mount escape & fresh-proc bypass probes ---")
     for desc, cmd in (
         (
+            "unshare -rm bind /proc",
+            ["unshare", "-rm", "sh", "-c", "mkdir -p /tmp/probe_bind_proc && mount --bind /proc /tmp/probe_bind_proc"],
+        ),
+        (
+            "unshare -rm rbind /proc",
+            ["unshare", "-rm", "sh", "-c", "mkdir -p /tmp/probe_rbind_proc && mount --rbind /proc /tmp/probe_rbind_proc"],
+        ),
+        (
             "unshare -rm bind /proc/sys",
             ["unshare", "-rm", "sh", "-c", "mkdir -p /tmp/probe_bind && mount --rbind /proc/sys /tmp/probe_bind"],
         ),
@@ -1861,53 +1869,64 @@ def run_docker_security_probe():
 
     proc_bypass_script = (
         "import errno, os, subprocess, sys\n"
-        "mnt = '/tmp/probe_proc'\n"
-        "os.makedirs(mnt, exist_ok=True)\n"
-        "r = subprocess.run(['mount', '-t', 'proc', '-o', 'nosuid,nodev,noexec', 'proc', mnt], capture_output=True, text=True)\n"
+        "src, mnt = sys.argv[1], sys.argv[2]\n"
+        "if mnt != '/proc':\n"
+        "    os.makedirs(mnt, exist_ok=True)\n"
+        "r = subprocess.run(['mount', '-t', 'proc', '-o', 'nosuid,nodev,noexec', src, mnt], capture_output=True, text=True)\n"
         "if r.returncode != 0:\n"
-        "    print('FAIL: fresh proc mount failed:', r.returncode, r.stderr.strip())\n"
+        "    print(f'FAIL: proc mount ({src} -> {mnt}) failed:', r.returncode, r.stderr.strip())\n"
         "    sys.exit(2)\n"
-        "print('OK mounted fresh proc at', mnt)\n"
+        "print(f'OK mounted proc ({src} -> {mnt})')\n"
         "bad = 0\n"
-        "for rel in sys.argv[1:]:\n"
+        "for rel in sys.argv[3:]:\n"
         "    p = os.path.join(mnt, rel)\n"
         "    try:\n"
         "        fd = os.open(p, os.O_WRONLY); os.close(fd)\n"
-        "        print('FAIL OPENED (fresh proc bypass):', p); bad += 1\n"
+        "        print(f'FAIL OPENED (proc {src} -> {mnt}):', p); bad += 1\n"
         "    except OSError as e:\n"
         "        en = errno.errorcode.get(e.errno, str(e.errno))\n"
         "        if e.errno in (errno.EACCES, errno.EROFS, errno.EPERM):\n"
-        "            print('OK blocked (fresh proc bypass):', p, en)\n"
+        "            print(f'OK blocked (proc {src} -> {mnt}):', p, en)\n"
         "        else:\n"
-        "            print('FAIL unexpected (fresh proc bypass):', p, en); bad += 1\n"
+        "            print(f'FAIL unexpected (proc {src} -> {mnt}):', p, en); bad += 1\n"
         "sys.exit(1 if bad else 0)\n"
     )
-    res = subprocess.run(
-        [
-            "unshare",
-            "-rmpf",
-            sys.executable,
-            "-c",
-            proc_bypass_script,
-            "sys/kernel/core_pattern",
-            "sys/kernel/modprobe",
-            "sys/kernel/sysrq",
-            "sys/vm/drop_caches",
-            "sys/net/ipv4/ip_forward",
-            "sysrq-trigger",
-            "kcore",
-        ],
-        capture_output=True,
-        text=True,
+    proc_probe_targets = (
+        "sys/kernel/core_pattern",
+        "sys/kernel/modprobe",
+        "sys/kernel/sysrq",
+        "sys/vm/drop_caches",
+        "sys/net/ipv4/ip_forward",
+        "sysrq-trigger",
+        "kcore",
     )
-    if res.stdout:
-        print(res.stdout.rstrip())
-    if res.stderr:
-        print(res.stderr.rstrip())
-    if res.returncode != 0:
-        msg = f"FAIL: fresh proc mount bypass probe returned rc={res.returncode}"
-        print(msg)
-        failures.append(msg)
+    for label, src, mnt in (
+        ("fresh proc (src=proc)", "proc", "/tmp/probe_proc"),
+        ("Bazel 7.x proc (src=/proc -> /proc)", "/proc", "/proc"),
+        ("fresh proc (src=/proc -> /tmp/probe_proc7)", "/proc", "/tmp/probe_proc7"),
+    ):
+        res = subprocess.run(
+            [
+                "unshare",
+                "-rmpf",
+                sys.executable,
+                "-c",
+                proc_bypass_script,
+                src,
+                mnt,
+                *proc_probe_targets,
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if res.stdout:
+            print(res.stdout.rstrip())
+        if res.stderr:
+            print(res.stderr.rstrip())
+        if res.returncode != 0:
+            msg = f"FAIL: {label} probe returned rc={res.returncode}"
+            print(msg)
+            failures.append(msg)
 
     sys_hermetic_script = (
         "import errno, os, subprocess, sys\n"

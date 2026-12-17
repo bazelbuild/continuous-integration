@@ -2734,7 +2734,13 @@ class DockerSecurityModeTest(unittest.TestCase):
 
         def fake_run(cmd, **kwargs):
             joined = " ".join(cmd)
-            if "mount --rbind /proc/sys" in joined or "probe_sys_evil" in joined or "probe_sys_sub" in joined:
+            if (
+                "probe_bind_proc" in joined
+                or "probe_rbind_proc" in joined
+                or "mount --rbind /proc/sys" in joined
+                or "probe_sys_evil" in joined
+                or "probe_sys_sub" in joined
+            ):
                 return subprocess.CompletedProcess(cmd, 1, "", "mount: Permission denied")
             if "ping_group_range" in joined and "unshare" in joined:
                 return subprocess.CompletedProcess(cmd, 0, "0\t0\n", "")
@@ -2760,7 +2766,7 @@ class DockerSecurityModeTest(unittest.TestCase):
             bazelci.platform_module, "machine", return_value="x86_64"
         ), mock.patch.object(
             bazelci.subprocess, "run", side_effect=fake_run
-        ), mock.patch.object(
+        ) as mock_run, mock.patch.object(
             ctypes, "CDLL", return_value=fake_libc
         ), mock.patch.object(
             ctypes, "get_errno", side_effect=fake_get_errno
@@ -2769,11 +2775,17 @@ class DockerSecurityModeTest(unittest.TestCase):
                 bazelci.run_docker_security_probe()
             mock_close.assert_called_once_with(99)
 
-            # When all os.open calls return EACCES, the probe passes cleanly.
+            # When all os.open calls return EACCES, the probe passes cleanly and exercises
+            # both /proc bind-deny checks and Bazel 7.x's src=/proc -> dst=/proc proc mount.
+            mock_run.reset_mock()
             with mock.patch.object(
                 bazelci.os, "open", side_effect=OSError(errno.EACCES, "Permission denied")
             ):
                 bazelci.run_docker_security_probe()
+            cmds = [call.args[0] for call in mock_run.call_args_list]
+            self.assertTrue(any("probe_bind_proc" in " ".join(c) for c in cmds))
+            self.assertTrue(any("probe_rbind_proc" in " ".join(c) for c in cmds))
+            self.assertTrue(any("/proc" in c and c.count("/proc") >= 2 for c in cmds))
 
             # When the fresh-proc bypass subprocess fails (e.g. core_pattern opened), probe fails.
             def fake_run_bypass_fail(cmd, **kwargs):
@@ -2788,6 +2800,129 @@ class DockerSecurityModeTest(unittest.TestCase):
             ):
                 with self.assertRaises(bazelci.BuildkiteException):
                     bazelci.run_docker_security_probe()
+
+    def test_enforce_apparmor_profile_rules_for_bazel7_and_hardening(self):
+        import re
+
+        profile_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "security", "bazel-ci-sandbox"
+        )
+        with open(profile_path, "r", encoding="utf-8") as f:
+            content = f.read()
+
+        # Bazel 7.x mounts proc with srcname="/proc" and flags=(rw, nosuid, nodev, noexec).
+        # An unqualified `audit deny mount /proc -> /**,` would override this allow rule.
+        self.assertIn("mount fstype=proc options=(rw, nosuid, nodev, noexec),", content)
+        self.assertNotIn("audit deny mount /proc -> /**,", content)
+        self.assertIn("audit deny mount options=(rw, bind) {/proc,/proc/} -> /**,", content)
+        self.assertIn("audit deny mount options=(rw, rbind) {/proc,/proc/} -> /**,", content)
+        self.assertIn("audit deny mount /proc/?** -> /**,", content)
+
+        def aare_to_regex(pattern):
+            out = ["^"]
+            i = 0
+            n = len(pattern)
+            while i < n:
+                ch = pattern[i]
+                if ch == "*" and i + 1 < n and pattern[i + 1] == "*":
+                    out.append(".*")
+                    i += 2
+                elif ch == "*":
+                    out.append("[^/]*")
+                    i += 1
+                elif ch == "?":
+                    out.append("[^/]")
+                    i += 1
+                elif ch == "{":
+                    depth = 1
+                    j = i + 1
+                    parts = []
+                    cur = []
+                    while j < n and depth > 0:
+                        if pattern[j] == "{":
+                            depth += 1
+                            cur.append(pattern[j])
+                        elif pattern[j] == "}":
+                            depth -= 1
+                            if depth > 0:
+                                cur.append(pattern[j])
+                        elif pattern[j] == "," and depth == 1:
+                            parts.append("".join(cur))
+                            cur = []
+                        else:
+                            cur.append(pattern[j])
+                        j += 1
+                    parts.append("".join(cur))
+                    inner = "|".join(aare_to_regex(p)[1:-1] for p in parts)
+                    out.append(f"(?:{inner})")
+                    i = j
+                elif ch == "[":
+                    j = pattern.index("]", i + 1)
+                    out.append(pattern[i : j + 1])
+                    i = j + 1
+                else:
+                    out.append(re.escape(ch))
+                    i += 1
+            out.append("$")
+            return "".join(out)
+
+        bind_match = re.search(
+            r"^\s*mount options=\(rw, bind\)\s+(\S+)\s+->\s+/\*\*,", content, re.MULTILINE
+        )
+        self.assertIsNotNone(bind_match)
+        bind_src_re = re.compile(aare_to_regex(bind_match.group(1)))
+
+        for blocked_src in ("/proc", "/proc/", "/proc/sys", "/sys", "/sys/", "/sys/kernel"):
+            self.assertIsNone(bind_src_re.match(blocked_src), f"Should not allow bind of {blocked_src}")
+        for allowed_src in (
+            "/tmp/sandbox",
+            "/var/lib/buildkite-agent/builds",
+            "/workdir",
+            "/p",
+            "/p/foo",
+            "/pr",
+            "/pr/foo",
+            "/pro",
+            "/pro/foo",
+            "/procfs",
+            "/pkg/src",
+            "/s",
+            "/s/foo",
+            "/sy",
+            "/sy/foo",
+            "/sysroot",
+            "/sbin",
+        ):
+            self.assertIsNotNone(bind_src_re.match(allowed_src), f"Should allow bind of {allowed_src}")
+
+        mirror_deny_res = [
+            re.compile(aare_to_regex(m.group(1)))
+            for m in re.finditer(r"^\s*audit deny (/\*\*/\S+)\s+[rwklx]+,", content, re.MULTILINE)
+        ]
+        self.assertTrue(mirror_deny_res)
+        for denied_path in (
+            "/tmp/probe_proc/sys/kernel/core_pattern",
+            "/tmp/probe_proc7/sys/kernel/modprobe",
+            "/tmp/probe_proc7/sys/vm/drop_caches",
+            "/tmp/probe_proc7/sys/net/ipv4/ip_forward",
+            "/tmp/probe_proc7/sysrq-trigger",
+            "/tmp/probe_proc7/kcore",
+            "/tmp/probe_sbx/sys/power/state",
+        ):
+            self.assertTrue(
+                any(r.match(denied_path) for r in mirror_deny_res),
+                f"Expected mirror deny to block {denied_path}",
+            )
+        for allowed_path in (
+            "/tmp/probe_proc7/sys/net/ipv4/ping_group_range",
+            "/tmp/probe_proc7/sys/kernel/shmmax",
+            "/workdir/src/pkg/sys/foo.txt",
+            "/usr/include/sys/types.h",
+        ):
+            self.assertFalse(
+                any(r.match(allowed_path) for r in mirror_deny_res),
+                f"Unexpected mirror deny false positive on {allowed_path}",
+            )
 
 
 class DownstreamSkipTasksTest(unittest.TestCase):
