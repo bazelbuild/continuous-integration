@@ -1549,6 +1549,67 @@ class SmokeTestConfigTest(unittest.TestCase):
         self.assertEqual(smoke_platforms, expected_platforms)
 
 
+class PublishVmImagePipelineTest(unittest.TestCase):
+    """Verify pipelines/publish-vm-image.yml gates all production steps to the default branch."""
+
+    _DEFAULT_BRANCH_COND = "build.branch == pipeline.default_branch"
+    _PROD_MARKERS = (
+        "promote_images.py",
+        "BAZEL_VM_NAMES",
+        "BAZEL_PROD_INSTANCE_GROUPS",
+        "--org=bazel",
+    )
+
+    @staticmethod
+    def _step_command_text(step):
+        raw = step.get("command", step.get("commands", ""))
+        if isinstance(raw, list):
+            return "\n".join(str(x) for x in raw)
+        return str(raw)
+
+    def _load_steps(self):
+        pipeline_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "..", "pipelines", "publish-vm-image.yml"
+        )
+        with open(pipeline_path, "r", encoding="utf-8") as f:
+            return yaml.safe_load(f)["steps"]
+
+    def test_production_steps_require_default_branch(self):
+        steps = self._load_steps()
+        promote_indices = [
+            i for i, s in enumerate(steps) if isinstance(s, dict) and "block" in s
+        ]
+        self.assertEqual(len(promote_indices), 1)
+        promote_idx = promote_indices[0]
+
+        prod_steps = [s for s in steps[promote_idx:] if isinstance(s, dict) and "wait" not in s]
+        self.assertGreaterEqual(len(prod_steps), 4)
+        for step in prod_steps:
+            cond = step.get("if", "")
+            self.assertIn(self._DEFAULT_BRANCH_COND, cond, msg=f"Missing branch guard on {step}")
+            self.assertNotIn("||", cond, msg=f"Disjunction may bypass branch guard on {step}")
+
+        self.assertIn('build.env("BAZEL_REFRESH_VM_IMAGE") != "1"', steps[promote_idx].get("if", ""))
+
+        for step in steps[:promote_idx]:
+            if not isinstance(step, dict):
+                continue
+            cmd = self._step_command_text(step)
+            for marker in self._PROD_MARKERS:
+                self.assertNotIn(marker, cmd, msg=f"Prod marker {marker!r} before promote block")
+            self.assertNotIn(self._DEFAULT_BRANCH_COND, step.get("if", ""))
+
+        prod_cmds = "\n".join(self._step_command_text(s) for s in prod_steps)
+        for marker in self._PROD_MARKERS:
+            self.assertIn(marker, prod_cmds)
+
+        annotate_steps = [
+            s for s in steps if isinstance(s, dict) and "skip-prod" in self._step_command_text(s)
+        ]
+        self.assertEqual(len(annotate_steps), 1)
+        self.assertEqual(annotate_steps[0].get("if"), "build.branch != pipeline.default_branch")
+
+
 class TestBinPackingSharding(unittest.TestCase):
     def _calculate_targets(self, platform="ubuntu2404"):
         return bazelci.calculate_targets(

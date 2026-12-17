@@ -2,6 +2,13 @@
 priority: 100
 steps:
   - command: |-
+      buildkite-agent annotate --style info --context skip-prod "Not on ${BUILDKITE_PIPELINE_DEFAULT_BRANCH}: production steps skipped."
+    label: ":information_source: Production steps skipped"
+    if: build.branch != pipeline.default_branch
+    agents:
+      - "queue=default"
+
+  - command: |-
       cd buildkite
       ./create_images.py "${BAZEL_TEST_VM_NAMES}"
     label: ":pipeline:"
@@ -91,11 +98,12 @@ steps:
   - wait
 
   - block: ":rocket: Promote the VM image to Prod"
-    if: build.env("BAZEL_REFRESH_VM_IMAGE") != "1"
+    if: build.branch == pipeline.default_branch && build.env("BAZEL_REFRESH_VM_IMAGE") != "1"
 
   - command: |-
       cd buildkite
       ./promote_images.py "${BAZEL_VM_NAMES}"
+    if: build.branch == pipeline.default_branch
     label: ":pipeline:"
     agents:
       - "queue=default"
@@ -125,6 +133,7 @@ steps:
   - command: |-
       cd buildkite
       ./create_instances.py "${BAZEL_PROD_INSTANCE_GROUPS}"
+    if: build.branch == pipeline.default_branch
     label: ":pipeline:"
     agents:
       - "queue=default"
@@ -154,6 +163,7 @@ steps:
   - command: |-
       cd buildkite
       ./trigger_testing_presubmits.py --org=bazel google-bazel-presubmit bazel-bazel-github-presubmit
+    if: build.branch == pipeline.default_branch
     label: ":test_tube: Run Bazel presubmits in bazel (prod)"
     timeout_in_minutes: 60
     agents:
