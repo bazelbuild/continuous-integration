@@ -1124,9 +1124,10 @@ resource "buildkite_pipeline" "bazel-bazel-github-presubmit" {
   default_branch = "master"
   steps = templatefile("pipeline.yml.tpl", {
     envs = {
-      USE_BAZEL_DIFF            = "true"
-      ENABLE_METRICS_COLLECTION = "true"
-      USE_SMART_SHARDING        = "true"
+      USE_BAZEL_DIFF                   = "true"
+      ENABLE_METRICS_COLLECTION        = "true"
+      USE_SMART_SHARDING               = "true"
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
     },
     steps = {
       commands = [
