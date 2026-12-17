@@ -584,9 +584,7 @@ steps:
       SET /p KEY=<choco_key.txt
       DEL /q choco_key.txt
 
-      echo "+++ Authenticating"
       cd "scripts/packages/chocolatey"
-      choco apikey -k %KEY% -s https://push.chocolatey.org/
 
       SET RC=0
       SET VERSION=%RELEASE_NAME%
@@ -601,7 +599,7 @@ steps:
       powershell -Command "./build.ps1 -version %VERSION% -mode %MODE% -rc %RC%"
 
       echo "+++ Pushing package"
-      choco push --source https://push.chocolatey.org/
+      choco push --source https://push.chocolatey.org/ --api-key %KEY%
 
   - label: "Update Docker"
     if: |
