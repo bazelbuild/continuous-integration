@@ -628,6 +628,11 @@ def main(argv=None):
         pr_labels = get_labels_from_pr()
         wait_bcr_maintainer_review = should_wait_bcr_maintainer_review(modules, pr_labels)
         low_priority = "low-ci-priority" in pr_labels
+        # BCR checkouts from before the script was added don't have the check.
+        check_toolchain_registrations = (
+            "skip-toolchain-registrations-check" not in pr_labels
+            and BCR_REPO_DIR.joinpath("tools", "toolchain_registrations.py").exists()
+        )
         pipeline_steps = []
         for module_name, module_version in modules:
             previous_size = len(pipeline_steps)
@@ -638,6 +643,13 @@ def main(argv=None):
 
             if len(pipeline_steps) == previous_size:
                 error("No pipeline steps generated for %s@%s. Please check the configuration." % (module_name, module_version))
+
+            if check_toolchain_registrations:
+                # Fails if the module's non-dev toolchain registrations are for types it doesn't own.
+                platform_name = bazelci.DEFAULT_PLATFORM
+                command = '%s tools/toolchain_registrations.py --check="%s@%s"' % (bazelci.PLATFORMS[platform_name]["python"], module_name, module_version)
+                concurrency, concurrency_group = bazelci.calculate_concurrency(platform_name, "bcr-presubmit-test-queue", CI_RESOURCE_PERCENTAGE)
+                pipeline_steps.append(bazelci.create_step(f"{module_name}@{module_version} - toolchain registrations", [command], platform_name, concurrency=concurrency, concurrency_group=concurrency_group))
 
         if wait_bcr_maintainer_review:
             pipeline_steps.insert(0, {"block": "Wait on BCR maintainer review", "blocked_state": "running"})
