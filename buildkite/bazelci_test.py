@@ -717,20 +717,6 @@ class InitialSteps(unittest.TestCase):
         ):
             self.assertEqual(bazelci.create_initial_steps(), [])
 
-        # BCR keeps its existing presubmit.yml-only block behavior.
-        with mock.patch.dict(
-            os.environ, {**base_env, "BUILDKITE_PIPELINE_SLUG": "bazel-central-registry"}
-        ), mock.patch.object(bazelci, "get_modified_files", return_value=["README.md"]):
-            self.assertEqual(bazelci.create_initial_steps(), [])
-        with mock.patch.dict(
-            os.environ, {**base_env, "BUILDKITE_PIPELINE_SLUG": "bazel-central-registry"}
-        ), mock.patch.object(
-            bazelci, "get_modified_files", return_value=[".bazelci/presubmit.yml"]
-        ):
-            steps = bazelci.create_initial_steps()
-        self.assertEqual(len(steps), 1)
-        self.assertIn("block", steps[0])
-
     def test_disallows_buildkite_changes(self):
         with mock.patch.dict(
             os.environ,

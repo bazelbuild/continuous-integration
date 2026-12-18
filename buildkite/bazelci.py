@@ -4210,19 +4210,6 @@ def create_initial_steps():
                 steps.append(security_block_step)
         return steps
 
-    is_bcr = os.getenv("BUILDKITE_PIPELINE_SLUG", "") == "bazel-central-registry"
-    if is_bcr:
-        # BCR: Only block changes to BCR's own presubmit.yml file.
-        # yml files in modules are checked by bcr_presubmit.py.
-        if DEFAULT_PRESUBMIT_CONFIG_PATH in modified_files:
-            steps.append(
-                {
-                    "block": "Please review changes to the following file(s) "
-                    f"before unblocking the build: {DEFAULT_PRESUBMIT_CONFIG_PATH}"
-                }
-            )
-        return steps
-
     if is_fork_pull_request():
         steps.append(
             {
