@@ -3,7 +3,9 @@ resource "buildkite_pipeline" "clion-plugin-google" {
   repository     = "https://github.com/bazelbuild/intellij.git"
   default_branch = "google"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {},
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    },
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",

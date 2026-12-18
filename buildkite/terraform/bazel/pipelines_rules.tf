@@ -158,7 +158,9 @@ resource "buildkite_pipeline" "rules-apple-darwin" {
   repository     = "https://github.com/bazelbuild/rules_apple.git"
   default_branch = "main"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {}
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    }
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
@@ -571,7 +573,9 @@ resource "buildkite_pipeline" "rules-android" {
   description    = "Android rules for Bazel"
   default_branch = "main"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {}
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    }
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
@@ -622,7 +626,9 @@ resource "buildkite_pipeline" "rules-platform" {
   repository     = "https://github.com/bazelbuild/rules_platform.git"
   default_branch = "main"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {}
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    }
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
@@ -781,7 +787,9 @@ resource "buildkite_pipeline" "rules-testing" {
   description    = "Tests for https://github.com/bazelbuild/rules_testing"
   default_branch = "master"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {}
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    }
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
@@ -934,7 +942,9 @@ resource "buildkite_pipeline" "rules-closure-closure-compiler" {
   repository     = "https://github.com/bazelbuild/rules_closure.git"
   default_branch = "master"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {}
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    }
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
@@ -1087,7 +1097,9 @@ resource "buildkite_pipeline" "rules-license" {
   repository     = "https://github.com/bazelbuild/rules_license.git"
   default_branch = "main"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {}
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    }
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
@@ -1191,7 +1203,9 @@ resource "buildkite_pipeline" "rules-java-java" {
   repository     = "https://github.com/bazelbuild/rules_java.git"
   default_branch = "master"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {}
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    }
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
@@ -1293,7 +1307,9 @@ resource "buildkite_pipeline" "rules-swift-swift" {
   repository     = "https://github.com/bazelbuild/rules_swift.git"
   default_branch = "main"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {}
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    }
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
@@ -1552,7 +1568,9 @@ resource "buildkite_pipeline" "rules-rust-rustlang" {
   repository     = "https://github.com/bazelbuild/rules_rust.git"
   default_branch = "main"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {}
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    }
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
@@ -1756,7 +1774,9 @@ resource "buildkite_pipeline" "rules-pkg" {
   repository     = "https://github.com/bazelbuild/rules_pkg.git"
   default_branch = "main"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {},
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    },
     steps = {
       label          = "setup",
       artifact_paths = ["**/distro/rules_pkg*tar.tz"],
@@ -2015,7 +2035,9 @@ resource "buildkite_pipeline" "rules-android-ndk" {
   description    = "Android NDK rules for Bazel"
   default_branch = "main"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {}
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    }
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
