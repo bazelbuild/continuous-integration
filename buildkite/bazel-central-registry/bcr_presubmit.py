@@ -398,9 +398,11 @@ def validate_existing_modules_are_not_modified():
         bazelci.eprint("No existing module was changed.")
 
 
-def validate_files_outside_of_modules_dir_are_not_modified(modules):
-    # If no modules are changed at the same time, then we don't need to perform this check.
-    if not modules:
+def validate_files_outside_of_modules_dir_are_not_modified(
+    modules, modules_with_metadata_change=None
+):
+    # Skip this check when neither modules nor metadata files are changed.
+    if not modules and not modules_with_metadata_change:
         return
     bazelci.print_expanded_group("Checking if any file changes outside of modules/")
     output = subprocess.check_output(
@@ -409,7 +411,7 @@ def validate_files_outside_of_modules_dir_are_not_modified(modules):
     changed_files = [f for f in output.split("\0") if f]
     if changed_files:
         error(
-            "The following files should not be changed when adding a new module version:\n"
+            "The following files should not be changed when modifying modules:\n"
             + "\n".join(changed_files)
         )
     else:
@@ -504,11 +506,11 @@ def should_wait_bcr_maintainer_review(modules, pr_labels):
     # If existing modules are changed, fail the presubmit.
     validate_existing_modules_are_not_modified()
 
-    # If files outside of the modules/ directory are changed, fail the presubmit.
-    validate_files_outside_of_modules_dir_are_not_modified(modules)
-
     # Get modules with metadata.json changes.
     modules_with_metadata_change = get_modules_with_metadata_change()
+
+    # If files outside of the modules/ directory are changed, fail the presubmit.
+    validate_files_outside_of_modules_dir_are_not_modified(modules, modules_with_metadata_change)
 
     # Run BCR validations on target modules and decide if the presubmit jobs should be blocked.
     return should_bcr_validation_block_presubmit(modules, modules_with_metadata_change, pr_labels)
