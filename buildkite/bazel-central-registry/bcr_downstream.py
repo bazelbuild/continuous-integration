@@ -389,7 +389,6 @@ def generate_pipeline():
                 low_priority,
             )
 
-    bcr_presubmit.maybe_prepend_pr_security_scan_block_step(pipeline_steps)
     bcr_presubmit.upload_jobs_to_pipeline(pipeline_steps)
 
 

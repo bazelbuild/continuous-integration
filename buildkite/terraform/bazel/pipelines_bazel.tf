@@ -903,7 +903,6 @@ resource "buildkite_pipeline" "bcr-downstream-test" {
   steps = templatefile("pipeline.yml.tpl", {
     envs = {
       CI_RESOURCE_PERCENTAGE : 10
-      BAZELCI_REQUIRE_PR_SECURITY_SCAN : "true"
       # TARGET_MODULE: "rules_cc@latest"
       # The following override the `bcr_downstream_test` options in the target module's presubmit.yml.
       # SELECT_TOP_BCR_MODULES: 50
