@@ -150,7 +150,7 @@ class PrSecurityScanGateTest(unittest.TestCase):
         with mock.patch.dict(os.environ, self._BASE_ENV), mock.patch.object(
             code_under_test.bazelci, "create_pr_security_scan_block_step", return_value=block_step
         ) as create_block:
-            code_under_test.maybe_prepend_pr_security_scan_block_step(steps)
+            self.assertTrue(code_under_test.maybe_prepend_pr_security_scan_block_step(steps))
         create_block.assert_called_once_with()
         self.assertEqual(steps[0], block_step)
         self.assertEqual(len(steps), 2)
@@ -160,7 +160,7 @@ class PrSecurityScanGateTest(unittest.TestCase):
         with mock.patch.dict(os.environ, self._BASE_ENV), mock.patch.object(
             code_under_test.bazelci, "create_pr_security_scan_block_step", return_value=None
         ):
-            code_under_test.maybe_prepend_pr_security_scan_block_step(steps)
+            self.assertFalse(code_under_test.maybe_prepend_pr_security_scan_block_step(steps))
         self.assertEqual(steps, [{"command": "echo test"}])
 
     def test_skips_when_empty_disabled_non_pr_or_auto_run_labeled(self):
@@ -191,23 +191,19 @@ class PrSecurityScanGateTest(unittest.TestCase):
             with mock.patch.dict(os.environ, env), mock.patch.object(
                 code_under_test.bazelci, "create_pr_security_scan_block_step"
             ) as create_block:
-                code_under_test.maybe_prepend_pr_security_scan_block_step(steps)
+                self.assertFalse(code_under_test.maybe_prepend_pr_security_scan_block_step(steps))
             create_block.assert_not_called()
 
-    def test_upload_batches_depend_on_all_leading_block_steps(self):
-        steps = [
-            {"key": "pr-security-scan", "block": "Scan"},
-            {"block": "Wait on BCR maintainer review"},
-        ] + [{"command": f"echo {i}"} for i in range(2000)]
+    def test_upload_batches_preserve_block_step_key(self):
+        steps = [{"key": "pr-security-scan", "block": "Scan"}] + [
+            {"command": f"echo {i}"} for i in range(2000)
+        ]
         with mock.patch.object(subprocess, "run") as mock_run:
             code_under_test.upload_jobs_to_pipeline(steps)
         self.assertEqual(mock_run.call_count, 2)
         self.assertEqual(steps[0]["key"], "pr-security-scan")
-        self.assertEqual(steps[1]["key"], "wait_for_approval_1")
-        self.assertNotIn("depends_on", steps[0])
-        self.assertNotIn("depends_on", steps[1])
-        self.assertEqual(steps[2]["depends_on"], ["pr-security-scan", "wait_for_approval_1"])
-        self.assertEqual(steps[-1]["depends_on"], ["pr-security-scan", "wait_for_approval_1"])
+        self.assertEqual(steps[1]["depends_on"], "pr-security-scan")
+        self.assertEqual(steps[-1]["depends_on"], "pr-security-scan")
 
 
 if __name__ == "__main__":

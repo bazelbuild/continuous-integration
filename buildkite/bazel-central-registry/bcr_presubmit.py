@@ -579,30 +579,24 @@ def maybe_prepend_pr_security_scan_block_step(pipeline_steps):
         or not bazelci.is_pull_request()
         or bazelci.has_presubmit_auto_run_label()
     ):
-        return
+        return False
     security_block_step = bazelci.create_pr_security_scan_block_step()
     if security_block_step:
         pipeline_steps.insert(0, security_block_step)
+        return True
+    return False
 
 
 def upload_jobs_to_pipeline(pipeline_steps):
     """Upload jobs to Buildkite in batches."""
     BATCH_SIZE = 2000
 
-    # Make sure all jobs depend on leading block step(s) explicitly
-    # if we need multiple batches and the pipeline starts with block step(s).
+    # Make sure all jobs depends on the block step explicitly
+    # if we need multiple batches and the first step is a block step.
     if len(pipeline_steps) > BATCH_SIZE and "block" in pipeline_steps[0]:
-        block_keys = []
-        idx = 0
-        while idx < len(pipeline_steps) and "block" in pipeline_steps[idx]:
-            key = pipeline_steps[idx].setdefault(
-                "key", "wait_for_approval" if idx == 0 else f"wait_for_approval_{idx}"
-            )
-            block_keys.append(key)
-            idx += 1
-        depends_on = block_keys if len(block_keys) > 1 else block_keys[0]
-        for step in pipeline_steps[idx:]:
-            step["depends_on"] = depends_on
+        key = pipeline_steps[0].setdefault("key", "wait_for_approval")
+        for step in pipeline_steps[1:]:
+            step["depends_on"] = key
 
     for i in range(0, len(pipeline_steps), BATCH_SIZE):
         batch = pipeline_steps[i:i + BATCH_SIZE]
@@ -673,10 +667,14 @@ def main(argv=None):
                 concurrency, concurrency_group = bazelci.calculate_concurrency(platform_name, "bcr-presubmit-test-queue", CI_RESOURCE_PERCENTAGE)
                 pipeline_steps.append(bazelci.create_step(f"{module_name}@{module_version} - toolchain registrations", [command], platform_name, concurrency=concurrency, concurrency_group=concurrency_group))
 
-        if wait_bcr_maintainer_review:
-            pipeline_steps.insert(0, {"block": "Wait on BCR maintainer review", "blocked_state": "running"})
+        if (
+            not maybe_prepend_pr_security_scan_block_step(pipeline_steps)
+            and wait_bcr_maintainer_review
+        ):
+            pipeline_steps.insert(
+                0, {"block": "Wait on BCR maintainer review", "blocked_state": "running"}
+            )
 
-        maybe_prepend_pr_security_scan_block_step(pipeline_steps)
         upload_jobs_to_pipeline(pipeline_steps)
     elif args.subparsers_name == "anonymous_module_runner":
         repo_location = create_anonymous_repo(args.module_name, args.module_version)
