@@ -5,6 +5,27 @@ $ConfirmPreference = "None"
 ## Use TLS1.2 for HTTPS (fixes an issue where later steps can't connect to github.com)
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
+## Each VM runs only one job, so this script must run only one time for each VM.
+## If the VM restarts and the script starts again, shut down. The instance group then
+## replaces the VM with a new one. Without this check, the script fails below (the
+## "C:\msys64" junction already exists) and the VM stays up without a Buildkite agent.
+$startup_marker = "C:\buildkite-startup-script-ran.txt"
+if (Test-Path $startup_marker) {
+  Write-Host "This VM has already run the startup script. Waiting for at least one minute of uptime..."
+  ## Same wait as at the end of this script.
+  $up = (Get-CimInstance -ClassName win32_operatingsystem).LastBootUpTime
+  $uptime = ((Get-Date) - $up).TotalSeconds
+  $timetosleep = 60 - $uptime
+  if ($timetosleep -gt 0) {
+    Start-Sleep -Seconds $timetosleep
+  }
+
+  Write-Host "Shutting down..."
+  Stop-Computer
+  exit
+}
+New-Item $startup_marker -ItemType "file"
+
 ## Load PowerShell support for ZIP files.
 Write-Host "Loading support for ZIP files..."
 Add-Type -AssemblyName "System.IO.Compression.FileSystem"
