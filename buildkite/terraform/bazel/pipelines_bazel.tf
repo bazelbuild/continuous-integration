@@ -142,7 +142,9 @@ resource "buildkite_pipeline" "bazel-toolchains" {
   repository     = "https://github.com/bazelbuild/bazel-toolchains.git"
   default_branch = "master"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {},
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    },
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
@@ -246,7 +248,9 @@ resource "buildkite_pipeline" "bazel-watcher" {
   repository     = "https://github.com/bazelbuild/bazel-watcher.git"
   default_branch = "master"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {},
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    },
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
@@ -434,7 +438,9 @@ resource "buildkite_pipeline" "bazel-bench" {
   repository     = "https://github.com/bazelbuild/bazel-bench.git"
   default_branch = "master"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {},
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    },
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
@@ -537,7 +543,9 @@ resource "buildkite_pipeline" "bazel-platforms-bazel" {
   repository     = "https://github.com/bazelbuild/platforms.git"
   default_branch = "main"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {},
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    },
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
@@ -588,7 +596,9 @@ resource "buildkite_pipeline" "bazel-worker-api" {
   repository     = "https://github.com/bazelbuild/bazel-worker-api.git"
   default_branch = "main"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {},
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    },
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
@@ -668,7 +678,9 @@ resource "buildkite_pipeline" "bazel-skylib" {
   repository     = "https://github.com/bazelbuild/bazel-skylib.git"
   default_branch = "main"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {},
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    },
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
@@ -1007,7 +1019,9 @@ resource "buildkite_pipeline" "bazelisk" {
   repository     = "https://github.com/bazelbuild/bazelisk.git"
   default_branch = "master"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {},
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    },
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",

@@ -4,7 +4,9 @@ resource "buildkite_pipeline" "intellij-plugin-aspect" {
   repository     = "https://github.com/bazelbuild/intellij.git"
   default_branch = "master"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {}
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    }
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
@@ -56,7 +58,9 @@ resource "buildkite_pipeline" "intellij-plugin-google" {
   description    = "Tests the Bazel IntelliJ plugin from google branch with IntelliJ IDEA Community Edition"
   default_branch = "google"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {},
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    },
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
@@ -107,7 +111,9 @@ resource "buildkite_pipeline" "intellij-plugin-aspect-google" {
   repository     = "https://github.com/bazelbuild/intellij.git"
   default_branch = "google"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {},
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    },
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
@@ -159,7 +165,9 @@ resource "buildkite_pipeline" "intellij-ue-plugin-google" {
   description    = "Tests the Bazel IntelliJ plugin from google branch with IntelliJ IDEA Ultimate"
   default_branch = "google"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {},
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    },
     steps = {
       commands = [
         "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
