@@ -2129,6 +2129,20 @@ def is_pull_request():
     return len(third_party_repo) > 0 or pull_request not in ("", "false")
 
 
+def is_fork_pull_request():
+    if not is_pull_request():
+        return False
+    pr_repo = os.getenv("BUILDKITE_PULL_REQUEST_REPO", "").strip()
+    if pr_repo:
+        base_repo = os.getenv("BUILDKITE_REPO", "").strip()
+        base_slug = parse_github_repo_slug(base_repo)
+        pr_slug = parse_github_repo_slug(pr_repo)
+        if base_slug and pr_slug:
+            return pr_slug.lower() != base_slug.lower()
+        return pr_repo.rstrip("/") != base_repo.rstrip("/")
+    return ":" in os.getenv("BUILDKITE_BRANCH", "")
+
+
 def print_bazel_version_info(bazel_binary, platform):
     print_collapsed_group(":information_source: Bazel Info")
     version_output = execute_command_and_get_output(
@@ -4197,11 +4211,13 @@ def create_initial_steps():
         return steps
 
     is_bcr = os.getenv("BUILDKITE_PIPELINE_SLUG", "") == "bazel-central-registry"
-    if is_pull_request() and not is_bcr:
+    if is_fork_pull_request() and not is_bcr:
         steps.append(
             {
                 "key": "pr-manual-approval",
-                "block": ":shield: Please review this pull request before unblocking the build.",
+                "block": (
+                    ":shield: Please review this forked pull request before unblocking the build."
+                ),
                 "prompt": (
                     "Automated PR security scanning is not enabled for this pipeline. "
                     "Add the `presubmit-auto-run` or `CI:run` label for trusted contributors "
