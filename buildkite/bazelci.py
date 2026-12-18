@@ -4228,10 +4228,7 @@ def create_initial_steps():
             {
                 "key": "pr-manual-approval",
                 "block": (
-                    ":shield: Please review this forked pull request before unblocking the build."
-                ),
-                "prompt": (
-                    "Automated PR security scanning is not enabled for this pipeline. "
+                    ":shield: Please review this forked pull request before unblocking the build. "
                     "Add the `presubmit-auto-run` label for trusted contributors "
                     "to skip this check on future commits."
                 ),
