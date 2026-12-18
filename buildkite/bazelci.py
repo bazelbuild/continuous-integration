@@ -4196,9 +4196,24 @@ def create_initial_steps():
                 steps.append(security_block_step)
         return steps
 
+    is_bcr = os.getenv("BUILDKITE_PIPELINE_SLUG", "") == "bazel-central-registry"
+    if is_pull_request() and not is_bcr:
+        steps.append(
+            {
+                "key": "pr-manual-approval",
+                "block": ":shield: Please review this pull request before unblocking the build.",
+                "prompt": (
+                    "Automated PR security scanning is not enabled for this pipeline. "
+                    "Add the `presubmit-auto-run` or `CI:run` label for trusted contributors "
+                    "to skip this check on future commits."
+                ),
+            }
+        )
+        return steps
+
     modified_config_files = [f for f in modified_files if is_ci_config_file(f)]
 
-    if os.getenv("BUILDKITE_PIPELINE_SLUG", "") == "bazel-central-registry":
+    if is_bcr:
         # BCR: Only block changes to BCR's own presubmit.yml file.
         # yml files in modules are checked by bcr_presubmit.py.
         modified_config_files = set([DEFAULT_PRESUBMIT_CONFIG_PATH]).intersection(

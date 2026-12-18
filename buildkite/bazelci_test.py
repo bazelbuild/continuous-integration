@@ -665,6 +665,49 @@ class InitialSteps(unittest.TestCase):
         self.assertEqual(len(steps), 1)
         self.assertIn("block", steps[0])
 
+    def test_blocks_all_prs_without_security_scan_or_auto_run_label(self):
+        base_env = {
+            "BUILDKITE_BRANCH": "fork:feature",
+            "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "main",
+            "BUILDKITE_PULL_REQUEST": "123",
+            "BUILDKITE_PULL_REQUEST_LABELS": "",
+            "BUILDKITE_PIPELINE_SLUG": "rules-go-golang",
+            "BAZELCI_REQUIRE_PR_SECURITY_SCAN": "",
+        }
+        with mock.patch.dict(os.environ, base_env), mock.patch.object(
+            bazelci, "get_modified_files", return_value=["README.md"]
+        ):
+            steps = bazelci.create_initial_steps()
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(steps[0]["key"], "pr-manual-approval")
+
+        with mock.patch.dict(
+            os.environ, {**base_env, "BUILDKITE_PULL_REQUEST_LABELS": "presubmit-auto-run"}
+        ), mock.patch.object(bazelci, "get_modified_files") as get_modified:
+            self.assertEqual(bazelci.create_initial_steps(), [])
+        get_modified.assert_not_called()
+
+        # Non-PR feature branch pushes without config changes are not blocked.
+        with mock.patch.dict(
+            os.environ,
+            {**base_env, "BUILDKITE_PULL_REQUEST": "false", "BUILDKITE_PULL_REQUEST_REPO": ""},
+        ), mock.patch.object(bazelci, "get_modified_files", return_value=["README.md"]):
+            self.assertEqual(bazelci.create_initial_steps(), [])
+
+        # BCR keeps its existing presubmit.yml-only block behavior.
+        with mock.patch.dict(
+            os.environ, {**base_env, "BUILDKITE_PIPELINE_SLUG": "bazel-central-registry"}
+        ), mock.patch.object(bazelci, "get_modified_files", return_value=["README.md"]):
+            self.assertEqual(bazelci.create_initial_steps(), [])
+        with mock.patch.dict(
+            os.environ, {**base_env, "BUILDKITE_PIPELINE_SLUG": "bazel-central-registry"}
+        ), mock.patch.object(
+            bazelci, "get_modified_files", return_value=[".bazelci/presubmit.yml"]
+        ):
+            steps = bazelci.create_initial_steps()
+        self.assertEqual(len(steps), 1)
+        self.assertIn("block", steps[0])
+
     def test_disallows_buildkite_changes(self):
         with mock.patch.dict(
             os.environ,
