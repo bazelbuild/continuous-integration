@@ -649,22 +649,6 @@ class ShellQuoting(unittest.TestCase):
 
 
 class InitialSteps(unittest.TestCase):
-    def test_blocks_config_changes_without_presubmit_auto_run_label(self):
-        with mock.patch.dict(
-            os.environ,
-            {
-                "BUILDKITE_BRANCH": "feature",
-                "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "main",
-                "BUILDKITE_PULL_REQUEST_LABELS": "",
-            },
-        ), mock.patch.object(
-            bazelci, "get_modified_files", return_value=[".bazelci/presubmit.yml"]
-        ):
-            steps = bazelci.create_initial_steps()
-
-        self.assertEqual(len(steps), 1)
-        self.assertIn("block", steps[0])
-
     def test_blocks_fork_prs_without_security_scan_or_auto_run_label(self):
         base_env = {
             "BUILDKITE_REPO": "https://github.com/bazel-contrib/rules_go.git",
@@ -704,17 +688,14 @@ class InitialSteps(unittest.TestCase):
             ):
                 self.assertEqual(bazelci.create_initial_steps(), [])
 
-        # In-repo PRs modifying CI config files are still blocked by the config-file check.
+        # In-repo PRs are not blocked, even when modifying CI config files.
         with mock.patch.dict(
             os.environ,
             {**base_env, "BUILDKITE_BRANCH": "feature", "BUILDKITE_PULL_REQUEST_REPO": ""},
         ), mock.patch.object(
             bazelci, "get_modified_files", return_value=[".bazelci/presubmit.yml"]
         ):
-            steps = bazelci.create_initial_steps()
-        self.assertEqual(len(steps), 1)
-        self.assertIn("block", steps[0])
-        self.assertNotIn("key", steps[0])
+            self.assertEqual(bazelci.create_initial_steps(), [])
 
         with mock.patch.dict(
             os.environ, {**base_env, "BUILDKITE_PULL_REQUEST_LABELS": "presubmit-auto-run"}
@@ -722,7 +703,7 @@ class InitialSteps(unittest.TestCase):
             self.assertEqual(bazelci.create_initial_steps(), [])
         get_modified.assert_not_called()
 
-        # Non-PR feature branch pushes without config changes are not blocked.
+        # Non-PR feature branch pushes are not blocked, even when modifying CI config files.
         with mock.patch.dict(
             os.environ,
             {
@@ -731,7 +712,9 @@ class InitialSteps(unittest.TestCase):
                 "BUILDKITE_PULL_REQUEST": "false",
                 "BUILDKITE_PULL_REQUEST_REPO": "",
             },
-        ), mock.patch.object(bazelci, "get_modified_files", return_value=["README.md"]):
+        ), mock.patch.object(
+            bazelci, "get_modified_files", return_value=[".bazelci/presubmit.yml"]
+        ):
             self.assertEqual(bazelci.create_initial_steps(), [])
 
         # BCR keeps its existing presubmit.yml-only block behavior.

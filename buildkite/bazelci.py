@@ -4211,7 +4211,19 @@ def create_initial_steps():
         return steps
 
     is_bcr = os.getenv("BUILDKITE_PIPELINE_SLUG", "") == "bazel-central-registry"
-    if is_fork_pull_request() and not is_bcr:
+    if is_bcr:
+        # BCR: Only block changes to BCR's own presubmit.yml file.
+        # yml files in modules are checked by bcr_presubmit.py.
+        if DEFAULT_PRESUBMIT_CONFIG_PATH in modified_files:
+            steps.append(
+                {
+                    "block": "Please review changes to the following file(s) "
+                    f"before unblocking the build: {DEFAULT_PRESUBMIT_CONFIG_PATH}"
+                }
+            )
+        return steps
+
+    if is_fork_pull_request():
         steps.append(
             {
                 "key": "pr-manual-approval",
@@ -4225,24 +4237,6 @@ def create_initial_steps():
                 ),
             }
         )
-        return steps
-
-    modified_config_files = [f for f in modified_files if is_ci_config_file(f)]
-
-    if is_bcr:
-        # BCR: Only block changes to BCR's own presubmit.yml file.
-        # yml files in modules are checked by bcr_presubmit.py.
-        modified_config_files = set([DEFAULT_PRESUBMIT_CONFIG_PATH]).intersection(
-            modified_config_files
-        )
-
-    if modified_config_files:
-        steps.append(
-            {
-                "block": "Please review changes to the following file(s) "
-                f"before unblocking the build: {' ,'.join(modified_config_files)}"
-            }
-        )
 
     return steps
 
@@ -4252,12 +4246,6 @@ def has_presubmit_auto_run_label():
         label in PRESUBMIT_AUTO_RUN_LABELS
         for label in os.getenv("BUILDKITE_PULL_REQUEST_LABELS", "").split(",")
     )
-
-
-def is_ci_config_file(path):
-    if path.startswith((".github")):
-        return False
-    return ".bazelci" in path or path.endswith(".yml")
 
 
 def create_buildifier_step(buildifier_config):
