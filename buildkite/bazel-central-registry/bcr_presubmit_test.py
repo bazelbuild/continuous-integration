@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 import bcr_presubmit as code_under_test
 import unittest
+from unittest import mock
 
 
 class BazelMajorVersionTest(unittest.TestCase):
@@ -133,6 +134,80 @@ class BcrPresubmitValidationTest(unittest.TestCase):
 
         with self.assertRaises(code_under_test.BcrPipelineException):
             code_under_test.validate_no_symlinks_in_modules()
+
+
+class PrSecurityScanGateTest(unittest.TestCase):
+    _BASE_ENV = {
+        "BAZELCI_REQUIRE_PR_SECURITY_SCAN": "true",
+        "BUILDKITE_PULL_REQUEST": "123",
+        "BUILDKITE_PULL_REQUEST_REPO": "https://github.com/fork/bazel-central-registry.git",
+        "BUILDKITE_PULL_REQUEST_LABELS": "",
+    }
+
+    def test_prepends_block_step_when_scan_blocks(self):
+        steps = [{"command": "echo test"}]
+        block_step = {"key": "pr-security-scan", "block": "Review PR"}
+        with mock.patch.dict(os.environ, self._BASE_ENV), mock.patch.object(
+            code_under_test.bazelci, "create_pr_security_scan_block_step", return_value=block_step
+        ) as create_block:
+            code_under_test.maybe_prepend_pr_security_scan_block_step(steps)
+        create_block.assert_called_once_with()
+        self.assertEqual(steps[0], block_step)
+        self.assertEqual(len(steps), 2)
+
+    def test_no_block_step_when_scan_passes(self):
+        steps = [{"command": "echo test"}]
+        with mock.patch.dict(os.environ, self._BASE_ENV), mock.patch.object(
+            code_under_test.bazelci, "create_pr_security_scan_block_step", return_value=None
+        ):
+            code_under_test.maybe_prepend_pr_security_scan_block_step(steps)
+        self.assertEqual(steps, [{"command": "echo test"}])
+
+    def test_skips_when_empty_disabled_non_pr_or_auto_run_labeled(self):
+        cases = [
+            ([], self._BASE_ENV),
+            (
+                [{"command": "echo test"}],
+                {**self._BASE_ENV, "BAZELCI_REQUIRE_PR_SECURITY_SCAN": ""},
+            ),
+            (
+                [{"command": "echo test"}],
+                {
+                    **self._BASE_ENV,
+                    "BUILDKITE_PULL_REQUEST": "false",
+                    "BUILDKITE_PULL_REQUEST_REPO": "",
+                },
+            ),
+            (
+                [{"command": "echo test"}],
+                {**self._BASE_ENV, "BUILDKITE_PULL_REQUEST_LABELS": "presubmit-auto-run"},
+            ),
+            (
+                [{"command": "echo test"}],
+                {**self._BASE_ENV, "BUILDKITE_PULL_REQUEST_LABELS": "foo,CI:run,bar"},
+            ),
+        ]
+        for steps, env in cases:
+            with mock.patch.dict(os.environ, env), mock.patch.object(
+                code_under_test.bazelci, "create_pr_security_scan_block_step"
+            ) as create_block:
+                code_under_test.maybe_prepend_pr_security_scan_block_step(steps)
+            create_block.assert_not_called()
+
+    def test_upload_batches_depend_on_all_leading_block_steps(self):
+        steps = [
+            {"key": "pr-security-scan", "block": "Scan"},
+            {"block": "Wait on BCR maintainer review"},
+        ] + [{"command": f"echo {i}"} for i in range(2000)]
+        with mock.patch.object(subprocess, "run") as mock_run:
+            code_under_test.upload_jobs_to_pipeline(steps)
+        self.assertEqual(mock_run.call_count, 2)
+        self.assertEqual(steps[0]["key"], "pr-security-scan")
+        self.assertEqual(steps[1]["key"], "wait_for_approval_1")
+        self.assertNotIn("depends_on", steps[0])
+        self.assertNotIn("depends_on", steps[1])
+        self.assertEqual(steps[2]["depends_on"], ["pr-security-scan", "wait_for_approval_1"])
+        self.assertEqual(steps[-1]["depends_on"], ["pr-security-scan", "wait_for_approval_1"])
 
 
 if __name__ == "__main__":
