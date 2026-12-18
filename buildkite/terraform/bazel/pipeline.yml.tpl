@@ -25,7 +25,7 @@ steps:
       - docker#v3.8.0:
           always-pull: true
           environment: ${jsonencode(jsondecode(file("../docker_env_allowlist.json")))}
-          image: "${try(steps.image, "gcr.io/bazel-public/ubuntu2404@sha256:6f583984bc775015a0a5ec00e62f83d69a8cce5914003e3e23d7441b1db7fe3a")}"
+          image: "${try(steps.image, "gcr.io/bazel-public/ubuntu2404@sha256:03d719907b8464043884cfcc483c37c4eb0458a06e02b486b1e5f614c9aa6a5c")}"
           network: "host"
           privileged: true
           propagate-environment: false

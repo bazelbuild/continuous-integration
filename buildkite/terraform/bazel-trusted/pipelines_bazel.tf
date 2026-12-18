@@ -10,7 +10,7 @@ resource "buildkite_pipeline" "mirror-last-green-commit-for-bazel" {
         "gsutil cp gs://bazel-builds/last_green_commit/github.com/bazelbuild/bazel.git/publish-bazel-binaries gs://bazel-untrusted-builds/last_green_commit/github.com/bazelbuild/bazel.git/bazel-bazel"
       ],
       label = ":pipeline:",
-      image = "gcr.io/bazel-public/ubuntu2204@sha256:fb2ce7e6b5f2f91189ba0a8ad4ab6ef0dae06fdbfb5c68c12a1f9158b52990d9"
+      image = "gcr.io/bazel-public/ubuntu2204@sha256:3bd5c4fb9af73e7c7041c5abdde72e9192fc6e5ca0f7b6a6ef2d5fb4d9d4da12"
     }
   })
   allow_rebuilds             = true

@@ -10,7 +10,7 @@ steps:
           - ANDROID_HOME
           - ANDROID_NDK_HOME
           - BUILDKITE_ARTIFACT_UPLOAD_DESTINATION
-        image: gcr.io/bazel-public/ubuntu2404@sha256:6f583984bc775015a0a5ec00e62f83d69a8cce5914003e3e23d7441b1db7fe3a
+        image: gcr.io/bazel-public/ubuntu2404@sha256:03d719907b8464043884cfcc483c37c4eb0458a06e02b486b1e5f614c9aa6a5c
         network: host
         privileged: true
         propagate-environment: true
@@ -45,7 +45,7 @@ steps:
           - ANDROID_HOME
           - ANDROID_NDK_HOME
           - BUILDKITE_ARTIFACT_UPLOAD_DESTINATION
-        image: gcr.io/bazel-public/rockylinux8-releaser@sha256:e772bfbe50a74d02a44d0299d50b336dec92db7ee81976482476af900c1aa8f1
+        image: gcr.io/bazel-public/rockylinux8-releaser@sha256:92f0f19f627f821cecbc373579e8876284fab87f312d5ac15fc79738377e35a7
         network: host
         privileged: true
         propagate-environment: true
@@ -174,7 +174,7 @@ steps:
           - ANDROID_HOME
           - ANDROID_NDK_HOME
           - BUILDKITE_ARTIFACT_UPLOAD_DESTINATION
-        image: gcr.io/bazel-public/rockylinux8-java8@sha256:5996e6ad9863ed1cf4773276aa3af2218b6b35380f068baf000b429d4a592bb4
+        image: gcr.io/bazel-public/rockylinux8-java8@sha256:bc26dd3b512ccdbc9c9be59b8394ff6626de6866fad8f2332f69ca8607454a81
         network: host
         privileged: true
         propagate-environment: true
