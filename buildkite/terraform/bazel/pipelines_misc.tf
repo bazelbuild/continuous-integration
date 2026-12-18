@@ -968,8 +968,9 @@ resource "buildkite_pipeline" "bcr-presubmit" {
   default_branch = "main"
   steps = templatefile("pipeline.yml.tpl", {
     envs = {
-      USE_BAZEL_VERSION       = "latest",
-      ENABLE_BAZELISK_MIGRATE = "1"
+      USE_BAZEL_VERSION                = "latest",
+      ENABLE_BAZELISK_MIGRATE          = "1",
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
     },
     steps = {
       commands = [
