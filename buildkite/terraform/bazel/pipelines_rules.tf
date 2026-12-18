@@ -8,9 +8,8 @@ resource "buildkite_pipeline" "rules-proto-grpc-rules-proto-grpc" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -60,9 +59,8 @@ resource "buildkite_pipeline" "github-dot-com-brightspace-rules-csharp" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -112,9 +110,8 @@ resource "buildkite_pipeline" "rules-qt" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -166,9 +163,8 @@ resource "buildkite_pipeline" "rules-apple-darwin" {
     }
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -220,9 +216,8 @@ resource "buildkite_pipeline" "rules-scala-scala" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -274,9 +269,8 @@ resource "buildkite_pipeline" "rules-cc" {
     }
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -328,9 +322,8 @@ resource "buildkite_pipeline" "github-dot-com-jmillikin-rules-m4" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -380,9 +373,8 @@ resource "buildkite_pipeline" "rules-kotlin-kotlin" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -432,9 +424,8 @@ resource "buildkite_pipeline" "rules-python-python" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -484,9 +475,8 @@ resource "buildkite_pipeline" "rules-k8s-k8s" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -536,9 +526,8 @@ resource "buildkite_pipeline" "rules-webtesting-saucelabs" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -591,9 +580,8 @@ resource "buildkite_pipeline" "rules-android" {
     }
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -645,9 +633,8 @@ resource "buildkite_pipeline" "rules-platform" {
     }
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -699,9 +686,8 @@ resource "buildkite_pipeline" "google-rules-java-presubmit" {
     }
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -726,9 +712,8 @@ resource "buildkite_pipeline" "rules-docker-docker" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -780,9 +765,8 @@ resource "buildkite_pipeline" "google-rules-cc-presubmit" {
     }
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -810,9 +794,8 @@ resource "buildkite_pipeline" "rules-testing" {
     }
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -862,9 +845,8 @@ resource "buildkite_pipeline" "rules-nodejs-nodejs" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -914,9 +896,8 @@ resource "buildkite_pipeline" "stackb-rules-proto" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -968,9 +949,8 @@ resource "buildkite_pipeline" "rules-closure-closure-compiler" {
     }
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -1020,9 +1000,8 @@ resource "buildkite_pipeline" "rules-appengine-appengine" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -1072,9 +1051,8 @@ resource "buildkite_pipeline" "rules-go-golang" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -1126,9 +1104,8 @@ resource "buildkite_pipeline" "rules-license" {
     }
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -1180,9 +1157,8 @@ resource "buildkite_pipeline" "github-dot-com-jmillikin-rules-flex" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -1234,9 +1210,8 @@ resource "buildkite_pipeline" "rules-java-java" {
     }
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -1286,9 +1261,8 @@ resource "buildkite_pipeline" "rules-boost" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -1340,9 +1314,8 @@ resource "buildkite_pipeline" "rules-swift-swift" {
     }
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -1394,9 +1367,8 @@ resource "buildkite_pipeline" "github-dot-com-jmillikin-rules-bison" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -1446,9 +1418,8 @@ resource "buildkite_pipeline" "rules-jsonnet" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -1498,9 +1469,8 @@ resource "buildkite_pipeline" "rules-graalvm" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -1550,9 +1520,8 @@ resource "buildkite_pipeline" "rules-proto" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -1606,9 +1575,8 @@ resource "buildkite_pipeline" "rules-rust-rustlang" {
     }
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -1658,9 +1626,8 @@ resource "buildkite_pipeline" "rules-dotnet-edge" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -1710,9 +1677,8 @@ resource "buildkite_pipeline" "rules-perl" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -1762,9 +1728,8 @@ resource "buildkite_pipeline" "github-dot-com-jmillikin-rules-ragel" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -1818,9 +1783,8 @@ resource "buildkite_pipeline" "rules-pkg" {
       label          = "setup",
       artifact_paths = ["**/distro/rules_pkg*tar.tz"],
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -1870,9 +1834,8 @@ resource "buildkite_pipeline" "rules-haskell-haskell" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -1923,9 +1886,8 @@ resource "buildkite_pipeline" "rules-jvm-external-examples" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/examples.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/examples.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -1975,9 +1937,8 @@ resource "buildkite_pipeline" "rules-foreign-cc" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/config.yaml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/config.yaml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -2027,9 +1988,8 @@ resource "buildkite_pipeline" "rules-postcss" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -2082,9 +2042,8 @@ resource "buildkite_pipeline" "rules-android-ndk" {
     }
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -2135,9 +2094,8 @@ resource "buildkite_pipeline" "rules-jvm-external" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -2188,9 +2146,8 @@ resource "buildkite_pipeline" "rules-shell" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -2240,9 +2197,8 @@ resource "buildkite_pipeline" "apple-rules-servicetalk" {
     envs = {}
     steps = {
       commands = [
-        "export ci_dir=$(mktemp -d)",
-        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$ci_dir/bazelci.py\"",
-        "bash -c 'set -euo pipefail; python3 \"$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
+        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
