@@ -649,21 +649,73 @@ class ShellQuoting(unittest.TestCase):
 
 
 class InitialSteps(unittest.TestCase):
-    def test_blocks_config_changes_without_presubmit_auto_run_label(self):
+    def test_blocks_fork_prs_without_security_scan_or_auto_run_label(self):
+        base_env = {
+            "BUILDKITE_REPO": "https://github.com/bazel-contrib/rules_go.git",
+            "BUILDKITE_BRANCH": "fork:feature",
+            "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "main",
+            "BUILDKITE_PULL_REQUEST": "123",
+            "BUILDKITE_PULL_REQUEST_REPO": "https://github.com/fork/rules_go.git",
+            "BUILDKITE_PULL_REQUEST_LABELS": "",
+            "BUILDKITE_PIPELINE_SLUG": "rules-go-golang",
+            "BAZELCI_REQUIRE_PR_SECURITY_SCAN": "",
+        }
+        # Fork PR via BUILDKITE_PULL_REQUEST_REPO is blocked on non-config changes.
+        with mock.patch.dict(os.environ, base_env), mock.patch.object(
+            bazelci, "get_modified_files", return_value=["README.md"]
+        ):
+            steps = bazelci.create_initial_steps()
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(steps[0]["key"], "pr-manual-approval")
+
+        # Fork PR via fork:branch when BUILDKITE_PULL_REQUEST_REPO is empty is blocked.
+        with mock.patch.dict(
+            os.environ, {**base_env, "BUILDKITE_PULL_REQUEST_REPO": ""}
+        ), mock.patch.object(bazelci, "get_modified_files", return_value=["README.md"]):
+            steps = bazelci.create_initial_steps()
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(steps[0]["key"], "pr-manual-approval")
+
+        # In-repo PRs (empty or matching BUILDKITE_PULL_REQUEST_REPO) are not blocked for code.
+        for pr_repo in ("", "git://github.com/BAZEL-CONTRIB/rules_go"):
+            in_repo_env = {
+                **base_env,
+                "BUILDKITE_BRANCH": "feature",
+                "BUILDKITE_PULL_REQUEST_REPO": pr_repo,
+            }
+            with mock.patch.dict(os.environ, in_repo_env), mock.patch.object(
+                bazelci, "get_modified_files", return_value=["README.md"]
+            ):
+                self.assertEqual(bazelci.create_initial_steps(), [])
+
+        # In-repo PRs are not blocked, even when modifying CI config files.
+        with mock.patch.dict(
+            os.environ,
+            {**base_env, "BUILDKITE_BRANCH": "feature", "BUILDKITE_PULL_REQUEST_REPO": ""},
+        ), mock.patch.object(
+            bazelci, "get_modified_files", return_value=[".bazelci/presubmit.yml"]
+        ):
+            self.assertEqual(bazelci.create_initial_steps(), [])
+
+        with mock.patch.dict(
+            os.environ, {**base_env, "BUILDKITE_PULL_REQUEST_LABELS": "presubmit-auto-run"}
+        ), mock.patch.object(bazelci, "get_modified_files") as get_modified:
+            self.assertEqual(bazelci.create_initial_steps(), [])
+        get_modified.assert_not_called()
+
+        # Non-PR feature branch pushes are not blocked, even when modifying CI config files.
         with mock.patch.dict(
             os.environ,
             {
+                **base_env,
                 "BUILDKITE_BRANCH": "feature",
-                "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "main",
-                "BUILDKITE_PULL_REQUEST_LABELS": "",
+                "BUILDKITE_PULL_REQUEST": "false",
+                "BUILDKITE_PULL_REQUEST_REPO": "",
             },
         ), mock.patch.object(
             bazelci, "get_modified_files", return_value=[".bazelci/presubmit.yml"]
         ):
-            steps = bazelci.create_initial_steps()
-
-        self.assertEqual(len(steps), 1)
-        self.assertIn("block", steps[0])
+            self.assertEqual(bazelci.create_initial_steps(), [])
 
     def test_disallows_buildkite_changes(self):
         with mock.patch.dict(
