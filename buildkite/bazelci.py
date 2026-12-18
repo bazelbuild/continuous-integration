@@ -4232,7 +4232,7 @@ def create_initial_steps():
                 ),
                 "prompt": (
                     "Automated PR security scanning is not enabled for this pipeline. "
-                    "Add the `presubmit-auto-run` or `CI:run` label for trusted contributors "
+                    "Add the `presubmit-auto-run` label for trusted contributors "
                     "to skip this check on future commits."
                 ),
             }
