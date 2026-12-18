@@ -135,6 +135,33 @@ class BcrPresubmitValidationTest(unittest.TestCase):
         with self.assertRaises(code_under_test.BcrPipelineException):
             code_under_test.validate_no_symlinks_in_modules()
 
+    def test_metadata_change_with_out_of_modules_edit_rejected(self):
+        (self.repo / "modules" / "foo" / "metadata.json").write_text("{}\n")
+        tools_dir = self.repo / "tools"
+        tools_dir.mkdir(parents=True)
+        (tools_dir / "bcr_validation.py").write_text("print('pwned')\n")
+        self._git("add", ".")
+        self._git("commit", "-m", "edit metadata and tools")
+
+        with mock.patch.object(code_under_test, "should_bcr_validation_block_presubmit") as run_val:
+            with self.assertRaises(code_under_test.BcrPipelineException):
+                code_under_test.should_wait_bcr_maintainer_review([], [])
+        run_val.assert_not_called()
+
+    def test_metadata_only_change_passes(self):
+        (self.repo / "modules" / "foo" / "metadata.json").write_text("{}\n")
+        self._git("add", ".")
+        self._git("commit", "-m", "edit metadata only")
+
+        code_under_test.validate_files_outside_of_modules_dir_are_not_modified([], ["foo"])
+
+    def test_docs_only_change_without_module_or_metadata_passes(self):
+        (self.repo / "README.md").write_text("# BCR\n")
+        self._git("add", "README.md")
+        self._git("commit", "-m", "update README")
+
+        code_under_test.validate_files_outside_of_modules_dir_are_not_modified([], [])
+
 
 class PrSecurityScanGateTest(unittest.TestCase):
     _BASE_ENV = {
