@@ -649,6 +649,19 @@ class ShellQuoting(unittest.TestCase):
 
 
 class InitialSteps(unittest.TestCase):
+    def setUp(self):
+        # Isolate from Buildkite/BazelCI environment variables set by the CI
+        # runner itself (e.g., forked PR builds running this test suite).
+        clean_env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("BUILDKITE_", "BAZELCI_"))
+            and k != "DISABLE_MODIFIED_FILES_DETECTION"
+        }
+        env_patcher = mock.patch.dict(os.environ, clean_env, clear=True)
+        env_patcher.start()
+        self.addCleanup(env_patcher.stop)
+
     def test_blocks_fork_prs_without_security_scan_or_auto_run_label(self):
         base_env = {
             "BUILDKITE_REPO": "https://github.com/bazel-contrib/rules_go.git",
