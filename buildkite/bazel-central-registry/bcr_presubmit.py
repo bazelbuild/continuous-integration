@@ -31,6 +31,7 @@ import subprocess
 import shutil
 import tempfile
 import time
+import urllib.parse
 import yaml
 
 import bazelci
@@ -234,11 +235,13 @@ def create_anonymous_repo(module_name, module_version, root=None, distdir=None):
     scratch_file(root, "WORKSPACE")
     scratch_file(root, "BUILD")
     scratch_file(root, "MODULE.bazel", ["bazel_dep(name = '%s', version = '%s')" % (module_name, module_version)])
-    scratch_file(root, ".bazelrc", [
+    bazelrc = [
         "common --enable_bzlmod",
         "common --registry=%s" % BCR_REPO_DIR.as_uri(),
-        "common --distdir=%s" % distdir.as_posix() if distdir else "",
-    ])
+    ]
+    if distdir:
+        bazelrc.append("common --distdir=%s" % distdir.as_posix())
+    scratch_file(root, ".bazelrc", bazelrc)
     return root
 
 
@@ -258,7 +261,7 @@ def fetch_source(module_name, module_version):
                             + ["fetch", f"--repository_cache={cache}", "--lockfile_mode=off", "--repo", f"@{module_name}"],
                             cwd=root)
     # Bazel looks an archive up in a --distdir by the base name of its URL.
-    artifact = "%s/%s" % (get_source_artifact_dir(module_name, module_version), source["url"].split("?")[0].rsplit("/", 1)[-1])
+    artifact = "%s/%s" % (get_source_artifact_dir(module_name, module_version), urllib.parse.urlparse(source["url"]).path.rsplit("/", 1)[-1])
     algorithm, _, digest = source["integrity"].partition("-")
     root.joinpath(artifact).parent.mkdir(parents=True)
     shutil.copy(cache.joinpath("content_addressable", algorithm, base64.b64decode(digest).hex(), "file"), root.joinpath(artifact))
@@ -268,8 +271,10 @@ def fetch_source(module_name, module_version):
 def download_source(module_name, module_version):
     """Returns a --distdir with the archive fetch_source uploaded, if it did."""
     root = pathlib.Path(tempfile.mkdtemp())
-    distdir = root.joinpath(get_source_artifact_dir(module_name, module_version))
-    bazelci.execute_command(["buildkite-agent", "artifact", "download", f"{distdir.relative_to(root)}/*", str(root)], fail_if_nonzero=False)
+    artifact_dir = get_source_artifact_dir(module_name, module_version)
+    # Artifact paths use forward slashes, also on Windows.
+    bazelci.execute_command(["buildkite-agent", "artifact", "download", f"{artifact_dir}/*", str(root)], fail_if_nonzero=False)
+    distdir = root.joinpath(artifact_dir)
     distdir.mkdir(parents=True, exist_ok=True)
     return distdir
 
@@ -629,12 +634,19 @@ def upload_jobs_to_pipeline(pipeline_steps):
     """Upload jobs to Buildkite in batches."""
     BATCH_SIZE = 2000
 
-    # Make sure all jobs depends on the block step explicitly
-    # if we need multiple batches and the first step is a block step.
-    if len(pipeline_steps) > BATCH_SIZE and "block" in pipeline_steps[0]:
-        key = pipeline_steps[0].setdefault("key", "wait_for_approval")
-        for step in pipeline_steps[1:]:
-            step["depends_on"] = key
+    # Steps don't wait for block or wait steps from an earlier upload, so if
+    # we need multiple batches, make each step depend on the last of them
+    # explicitly. A step with depends_on would skip a wait step, so it has to
+    # depend on the wait step too.
+    if len(pipeline_steps) > BATCH_SIZE:
+        key = None
+        for step in pipeline_steps:
+            if "block" in step:
+                key = step.setdefault("key", "wait_for_approval")
+            elif "wait" in step:
+                key = step.setdefault("key", "wait_for_sources")
+            elif key:
+                step["depends_on"] = key
 
     for i in range(0, len(pipeline_steps), BATCH_SIZE):
         batch = pipeline_steps[i:i + BATCH_SIZE]
