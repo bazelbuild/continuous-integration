@@ -170,6 +170,10 @@ def get_cherry_picked_pr_number(head_branch, release_branch):
     if len(r) == 1: return r[0]["number"]
     else: raise Exception(f"Could not find the cherry-picked PR number \ncc: @bazelbuild/triage")
 
+def delete_remote_branch(target_branch_name):
+    print(f"Deleting the branch: {target_branch_name}")
+    subprocess.run(['git', 'push', 'origin', '--delete', target_branch_name])
+
 def create_pr(reviewers, release_number, labels, pr_title, pr_body, release_branch_name, target_branch_name, user_name):
     head_branch = f"{user_name}:{target_branch_name}"
     reviewers_str = ",".join(reviewers)
@@ -179,7 +183,14 @@ def create_pr(reviewers, release_number, labels, pr_title, pr_body, release_bran
     if status_create_pr.returncode == 0:
         cherry_picked_pr_number = get_cherry_picked_pr_number(head_branch, release_branch_name)
         return cherry_picked_pr_number
-    else: raise Exception("PR failed to be created.")
+    try:
+        existing_pr_number = get_cherry_picked_pr_number(head_branch, release_branch_name)
+    except Exception:
+        existing_pr_number = None
+    if existing_pr_number is None:
+        delete_remote_branch(target_branch_name)
+        raise Exception(f"PR failed to be created, so the branch, {target_branch_name}, was deleted. Please check that the reviewers and labels are valid and retry.\ncc: @bazelbuild/triage")
+    raise Exception(f"gh reported an error, but PR #{existing_pr_number} exists. Please check its reviewers and labels.\ncc: @bazelbuild/triage")
 
 def get_labels(pr_number, api_repo_name):
     r = requests.get(f'https://api.github.com/repos/{api_repo_name}/issues/{pr_number}/labels', headers=headers)
