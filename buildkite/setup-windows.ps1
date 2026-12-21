@@ -104,8 +104,25 @@ function Sanitize-GitMirrors($mirrorRoot) {
     }
 }
 
+function Disable-AutomaticWindowsUpdates {
+    Write-SerialLog "Disabling automatic Windows Updates..."
+    $wuAuKey = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU"
+    # Even when this policy key is absent, Windows Update defaults to enabled, so
+    # create the key (without wiping it if present) before setting NoAutoUpdate=1.
+    if (-not (Test-Path -Path $wuAuKey)) {
+        New-Item -Path $wuAuKey -Force | Out-Null
+    }
+    New-ItemProperty -Path $wuAuKey -Name "NoAutoUpdate" -Value 1 -PropertyType DWord -Force | Out-Null
+    foreach ($name in @("AUOptions", "ScheduledInstallDay", "ScheduledInstallTime")) {
+        if ($null -ne (Get-ItemProperty -Path $wuAuKey -Name $name -ErrorAction SilentlyContinue)) {
+            Remove-ItemProperty -Path $wuAuKey -Name $name -Force
+        }
+    }
+}
+
 if (Get-Command choco -ErrorAction SilentlyContinue) {
     Write-SerialLog "choco is already installed, refreshing Git mirrors, running GCESysprep and then shutdown..."
+    Disable-AutomaticWindowsUpdates
     $mirror_root = "c:\buildkite\bazelbuild"
     if (Test-Path $mirror_root) {
         Sanitize-GitMirrors $mirror_root
