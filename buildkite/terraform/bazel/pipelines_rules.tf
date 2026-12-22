@@ -1815,8 +1815,7 @@ resource "buildkite_pipeline" "rules-pkg" {
       BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
     },
     steps = {
-      label          = "setup",
-      artifact_paths = ["**/distro/rules_pkg*tar.tz"],
+      label = "setup",
       commands = [
         "ci_dir=$(mktemp -d); export ci_dir",
         "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$$ci_dir/bazelci.py\"",
