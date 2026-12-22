@@ -256,7 +256,8 @@ def fetch_source(module_name, module_version):
     if "integrity" not in source:
         return
     root = create_anonymous_repo(module_name, module_version)
-    cache = root.joinpath(".repository_cache")
+    # Bazel rejects a repository cache inside the main repo.
+    cache = pathlib.Path(tempfile.mkdtemp())
     bazelci.execute_command(["bazel", "--batch"] + bazelci.common_startup_flags()
                             + ["fetch", f"--repository_cache={cache}", "--lockfile_mode=off", "--repo", f"@{module_name}"],
                             cwd=root)
