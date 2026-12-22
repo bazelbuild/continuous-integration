@@ -24,14 +24,11 @@ steps:
     plugins:
       - docker#v3.8.0:
           always-pull: true
-          environment:
-            - "ANDROID_HOME"
-            - "ANDROID_NDK_HOME"
-            - "BUILDKITE_ARTIFACT_UPLOAD_DESTINATION"
+          environment: ${jsonencode(jsondecode(file("../docker_env_allowlist.json")))}
           image: "${try(steps.image, "gcr.io/bazel-public/ubuntu2404@sha256:6f583984bc775015a0a5ec00e62f83d69a8cce5914003e3e23d7441b1db7fe3a")}"
           network: "host"
           privileged: true
-          propagate-environment: true
+          propagate-environment: false
           propagate-uid-gid: true
           volumes:
             - "/etc/group:/etc/group:ro"

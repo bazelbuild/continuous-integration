@@ -46,10 +46,18 @@ jobs:
           ORGS="[]"
         else
           CHANGED_FILES="$CHANGED $DELETED"
-          # Pull Specific Orgs -> Cut Org Name -> Sort Unique -> JSON Array
-          ORGS=$(echo "$CHANGED_FILES" | tr ' ' '\n' | \
-            grep -E -o "^buildkite/terraform/(bazel|bazel-trusted|bazel-testing)/" | cut -d/ -f3 | sort -u | \
-            jq -R -s -c 'split("\n") | map(select(length > 0))')
+          # Changes to the shared Docker env allowlist affect all pipelines in all orgs.
+          case " $CHANGED_FILES " in
+            *" buildkite/terraform/docker_env_allowlist.json "*)
+              ORGS='["bazel","bazel-testing","bazel-trusted"]'
+              ;;
+            *)
+              # Pull Specific Orgs -> Cut Org Name -> Sort Unique -> JSON Array
+              ORGS=$(printf '%s\n' "$CHANGED_FILES" | tr ' ' '\n' | \
+                { grep -E -o "^buildkite/terraform/(bazel|bazel-trusted|bazel-testing)/" || true; } | cut -d/ -f3 | sort -u | \
+                jq -R -s -c 'split("\n") | map(select(length > 0))')
+              ;;
+          esac
         fi
         
         echo "DEBUG:ORGS changed are: $ORGS"
