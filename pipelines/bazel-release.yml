@@ -121,6 +121,23 @@ steps:
       cp "bazel-bin/scripts/bazel.fish" "artifacts/bazel-\${release_name}-completion.fish"
       cp "scripts/zsh_completion/_bazel" "artifacts/bazel-\${release_name}-completion.zsh"
 
+      if [[ -f src/main/protobuf/MODULE.bazel_protos ]]; then
+        output/bazel build \
+            --remote_cache=remotebuildexecution.googleapis.com \
+            --remote_instance_name=projects/bazel-public/instances/default_instance \
+            --google_default_credentials \
+            --remote_timeout=60 \
+            --remote_max_connections=200 \
+            --remote_default_exec_properties=cache-silo-key=bazel-release \
+            -c opt \
+            --stamp \
+            --sandbox_tmpfs_path=/tmp \
+            --embed_label "\${release_name}" \
+            --workspace_status_command=scripts/ci/build_status_command.sh \
+            //:bazel_protos
+        cp "bazel-bin/bazel_protos.tar.gz" "artifacts/bazel_protos-\${release_name}.tar.gz"
+      fi
+
       cd artifacts
       buildkite-agent artifact upload "*"
 
