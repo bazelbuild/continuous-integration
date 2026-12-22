@@ -18,9 +18,7 @@ steps:
     priority: ${steps.priority}
     %{~ endif ~}
     agents:
-      - "queue=default"%{ if try(length(steps.artifact_paths), 0) > 0 }
-    artifact_paths:%{ for artifact_path in steps.artifact_paths }
-      - "${artifact_path}"%{ endfor }%{ endif }
+      - "queue=default"
     plugins:
       - docker#v3.8.0:
           always-pull: true
