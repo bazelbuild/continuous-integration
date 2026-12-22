@@ -1,5 +1,23 @@
 ---
 priority: 50
+# Expanded at upload time by `buildkite-agent pipeline upload`.
+env:
+  BAZEL_RBE_CACHE_FLAGS: >-
+    --remote_cache=remotebuildexecution.googleapis.com
+    --remote_instance_name=projects/bazel-public/instances/default_instance
+    --google_default_credentials
+    --remote_timeout=60
+    --remote_max_connections=200
+    --remote_default_exec_properties=cache-silo-key=bazel-release
+  BAZEL_MACOS_CACHE_FLAGS: >-
+    --remote_cache=https://storage.googleapis.com/bazel-trusted-build-cache
+    --google_default_credentials
+    --remote_timeout=3600
+    --remote_max_connections=200
+    --remote_default_exec_properties=cache-silo-key=bazel-release
+  BAZEL_WINDOWS_EULA_FLAGS: >-
+    --repo_env=BAZEL_MSVC_RUNTIME_VISUAL_STUDIO_EULA=1
+    --repo_env=BAZEL_WINDOWS_SDK_EULA=1
 steps:
   - label: "Set up"
     agents:
@@ -73,12 +91,7 @@ steps:
       echo "release_name = \"\$release_name\""
 
       bazel build \
-          --remote_cache=remotebuildexecution.googleapis.com \
-          --remote_instance_name=projects/bazel-public/instances/default_instance \
-          --google_default_credentials \
-          --remote_timeout=60 \
-          --remote_max_connections=200 \
-          --remote_default_exec_properties=cache-silo-key=bazel-release \
+          ${BAZEL_RBE_CACHE_FLAGS} \
           --sandbox_tmpfs_path=/tmp \
           //src:bazel
       mkdir output
@@ -88,12 +101,7 @@ steps:
       output/bazel mod deps --lockfile_mode=update
 
       output/bazel build \
-          --remote_cache=remotebuildexecution.googleapis.com \
-          --remote_instance_name=projects/bazel-public/instances/default_instance \
-          --google_default_credentials \
-          --remote_timeout=60 \
-          --remote_max_connections=200 \
-          --remote_default_exec_properties=cache-silo-key=bazel-release \
+          ${BAZEL_RBE_CACHE_FLAGS} \
           -c opt \
           --stamp \
           --sandbox_tmpfs_path=/tmp \
@@ -123,12 +131,7 @@ steps:
 
       if [[ -f src/main/protobuf/MODULE.bazel_protos ]]; then
         output/bazel build \
-            --remote_cache=remotebuildexecution.googleapis.com \
-            --remote_instance_name=projects/bazel-public/instances/default_instance \
-            --google_default_credentials \
-            --remote_timeout=60 \
-            --remote_max_connections=200 \
-            --remote_default_exec_properties=cache-silo-key=bazel-release \
+            ${BAZEL_RBE_CACHE_FLAGS} \
             -c opt \
             --stamp \
             --sandbox_tmpfs_path=/tmp \
@@ -171,24 +174,14 @@ steps:
       echo "release_name = \"\$release_name\""
 
       bazel build \
-          --remote_cache=remotebuildexecution.googleapis.com \
-          --remote_instance_name=projects/bazel-public/instances/default_instance \
-          --google_default_credentials \
-          --remote_timeout=60 \
-          --remote_max_connections=200 \
-          --remote_default_exec_properties=cache-silo-key=bazel-release \
+          ${BAZEL_RBE_CACHE_FLAGS} \
           --sandbox_tmpfs_path=/tmp \
           //src:bazel
       mkdir output
       cp bazel-bin/src/bazel output/bazel
 
       output/bazel build \
-          --remote_cache=remotebuildexecution.googleapis.com \
-          --remote_instance_name=projects/bazel-public/instances/default_instance \
-          --google_default_credentials \
-          --remote_timeout=60 \
-          --remote_max_connections=200 \
-          --remote_default_exec_properties=cache-silo-key=bazel-release \
+          ${BAZEL_RBE_CACHE_FLAGS} \
           -c opt \
           --stamp \
           --sandbox_tmpfs_path=/tmp \
@@ -217,21 +210,13 @@ steps:
       echo "release_name = \"\$release_name\""
 
       bazel build \
-          --remote_cache=https://storage.googleapis.com/bazel-trusted-build-cache \
-          --google_default_credentials \
-          --remote_timeout=3600 \
-          --remote_max_connections=200 \
-          --remote_default_exec_properties=cache-silo-key=bazel-release \
+          ${BAZEL_MACOS_CACHE_FLAGS} \
           //src:bazel
       mkdir output
       cp bazel-bin/src/bazel output/bazel
 
       output/bazel build \
-          --remote_cache=https://storage.googleapis.com/bazel-trusted-build-cache \
-          --google_default_credentials \
-          --remote_timeout=3600 \
-          --remote_max_connections=200 \
-          --remote_default_exec_properties=cache-silo-key=bazel-release \
+          ${BAZEL_MACOS_CACHE_FLAGS} \
           --define IPHONE_SDK=1 \
           -c opt \
           --stamp \
@@ -260,21 +245,13 @@ steps:
       echo "release_name = \"\$release_name\""
 
       bazel build \
-          --remote_cache=https://storage.googleapis.com/bazel-trusted-build-cache \
-          --google_default_credentials \
-          --remote_timeout=3600 \
-          --remote_max_connections=200 \
-          --remote_default_exec_properties=cache-silo-key=bazel-release \
+          ${BAZEL_MACOS_CACHE_FLAGS} \
           //src:bazel
       mkdir output
       cp bazel-bin/src/bazel output/bazel
 
       output/bazel build \
-          --remote_cache=https://storage.googleapis.com/bazel-trusted-build-cache \
-          --google_default_credentials \
-          --remote_timeout=3600 \
-          --remote_max_connections=200 \
-          --remote_default_exec_properties=cache-silo-key=bazel-release \
+          ${BAZEL_MACOS_CACHE_FLAGS} \
           --define IPHONE_SDK=1 \
           -c opt \
           --stamp \
@@ -308,11 +285,11 @@ steps:
 
       echo Release: %RELEASE_NAME%
 
-      bazel build --remote_cache=remotebuildexecution.googleapis.com --remote_instance_name=projects/bazel-public/instances/default_instance --google_default_credentials --remote_timeout=60 --remote_max_connections=200 --remote_default_exec_properties=cache-silo-key=bazel-release --repo_env=BAZEL_MSVC_RUNTIME_VISUAL_STUDIO_EULA=1 --repo_env=BAZEL_WINDOWS_SDK_EULA=1 //src:bazel.exe
+      bazel build ${BAZEL_RBE_CACHE_FLAGS} ${BAZEL_WINDOWS_EULA_FLAGS} //src:bazel.exe
       mkdir output
       copy bazel-bin\src\bazel.exe output\bazel.exe
 
-      output\bazel build --remote_cache=remotebuildexecution.googleapis.com --remote_instance_name=projects/bazel-public/instances/default_instance --google_default_credentials --remote_timeout=60 --remote_max_connections=200 --remote_default_exec_properties=cache-silo-key=bazel-release --repo_env=BAZEL_MSVC_RUNTIME_VISUAL_STUDIO_EULA=1 --repo_env=BAZEL_WINDOWS_SDK_EULA=1 -c opt --copt=-w --host_copt=-w --stamp --embed_label %RELEASE_NAME% src/bazel src/bazel_nojdk scripts/packages/bazel.zip scripts/packages/bazel_nojdk.zip
+      output\bazel build ${BAZEL_RBE_CACHE_FLAGS} ${BAZEL_WINDOWS_EULA_FLAGS} -c opt --copt=-w --host_copt=-w --stamp --embed_label %RELEASE_NAME% src/bazel src/bazel_nojdk scripts/packages/bazel.zip scripts/packages/bazel_nojdk.zip
 
       mkdir artifacts
       move bazel-bin\src\bazel artifacts\bazel-%RELEASE_NAME%-windows-x86_64.exe
@@ -340,11 +317,11 @@ steps:
 
       echo Release: %RELEASE_NAME%
 
-      bazel build --remote_cache=remotebuildexecution.googleapis.com --remote_instance_name=projects/bazel-public/instances/default_instance --google_default_credentials --remote_timeout=60 --remote_max_connections=200 --remote_default_exec_properties=cache-silo-key=bazel-release --repo_env=BAZEL_MSVC_RUNTIME_VISUAL_STUDIO_EULA=1 --repo_env=BAZEL_WINDOWS_SDK_EULA=1 //src:bazel.exe
+      bazel build ${BAZEL_RBE_CACHE_FLAGS} ${BAZEL_WINDOWS_EULA_FLAGS} //src:bazel.exe
       mkdir output
       copy bazel-bin\src\bazel.exe output\bazel.exe
 
-      output\bazel build --remote_cache=remotebuildexecution.googleapis.com --remote_instance_name=projects/bazel-public/instances/default_instance --google_default_credentials --remote_timeout=60 --remote_max_connections=200 --remote_default_exec_properties=cache-silo-key=bazel-release --repo_env=BAZEL_MSVC_RUNTIME_VISUAL_STUDIO_EULA=1 --repo_env=BAZEL_WINDOWS_SDK_EULA=1 -c opt --config=windows_arm64 --copt=-w --host_copt=-w --stamp --embed_label %RELEASE_NAME% src/bazel src/bazel_nojdk scripts/packages/bazel.zip scripts/packages/bazel_nojdk.zip
+      output\bazel build ${BAZEL_RBE_CACHE_FLAGS} ${BAZEL_WINDOWS_EULA_FLAGS} -c opt --config=windows_arm64 --copt=-w --host_copt=-w --stamp --embed_label %RELEASE_NAME% src/bazel src/bazel_nojdk scripts/packages/bazel.zip scripts/packages/bazel_nojdk.zip
 
       mkdir artifacts
       move bazel-bin\src\bazel artifacts\bazel-%RELEASE_NAME%-windows-arm64.exe
