@@ -5,6 +5,20 @@ $ConfirmPreference = "None"
 ## Use TLS1.2 for HTTPS (fixes an issue where later steps can't connect to github.com)
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
+## Each VM runs only one job, so this script must run only one time for each VM.
+## If the VM restarts and the script starts again, shut down. The instance group then
+## replaces the VM with a new one. Without this check, the script fails below (the
+## "C:\msys64" junction already exists) and the VM stays up without a Buildkite agent.
+## Wrap setup in try/finally so both second-boot returns and first-boot setup errors shut down cleanly.
+try {
+## Keep first-boot statements unindented so PowerShell here-strings below stay column-0 valid.
+$startup_marker = "C:\buildkite-startup-script-ran.txt"
+if (Test-Path $startup_marker) {
+  Write-Host "This VM has already run the startup script. Shutting down..."
+  return
+}
+New-Item $startup_marker -ItemType "file"
+
 ## Load PowerShell support for ZIP files.
 Write-Host "Loading support for ZIP files..."
 Add-Type -AssemblyName "System.IO.Compression.FileSystem"
@@ -179,26 +193,32 @@ health-check-addr=0.0.0.0:8080
 [System.IO.File]::WriteAllLines("${buildkite_agent_root}\buildkite-agent.cfg", $buildkite_agent_config)
 
 ## Start the Buildkite agent service.
-try {
-  Write-Host "Starting Buildkite agent..."
-  Start-Service -Name "buildkite-agent"
+Write-Host "Starting Buildkite agent..."
+Start-Service -Name "buildkite-agent"
 
-  Write-Host "Waiting for Buildkite agent to start..."
-  (Get-Service -Name "buildkite-agent").WaitForStatus([ServiceProcess.ServiceControllerStatus]::Running)
-  Write-Host "Waiting for Buildkite agent to exit..."
-  (Get-Service -Name "buildkite-agent").WaitForStatus([ServiceProcess.ServiceControllerStatus]::Stopped)
-  Write-Host "Buildkite agent has exited."
+Write-Host "Waiting for Buildkite agent to start..."
+(Get-Service -Name "buildkite-agent").WaitForStatus([ServiceProcess.ServiceControllerStatus]::Running)
+Write-Host "Waiting for Buildkite agent to exit..."
+(Get-Service -Name "buildkite-agent").WaitForStatus([ServiceProcess.ServiceControllerStatus]::Stopped)
+Write-Host "Buildkite agent has exited."
 } finally {
   Write-Host "Waiting for at least one minute of uptime..."
   ## Wait until the machine has been running for at least one minute, in order to
   ## prevent exponential backoff from happening when it terminates too early.
-  $up = (Get-CimInstance -ClassName win32_operatingsystem).LastBootUpTime
-  $uptime = ((Get-Date) - $up).TotalSeconds
-  $timetosleep = 60 - $uptime
+  $timetosleep = 60
+  try {
+    $up = (Get-CimInstance -ClassName win32_operatingsystem).LastBootUpTime
+    if ($null -ne $up) {
+      $uptime = ((Get-Date) - $up).TotalSeconds
+      $timetosleep = [int][Math]::Max(0, [Math]::Min(60, [Math]::Ceiling(60 - $uptime)))
+    }
+  } catch {
+    Write-Warning "Failed to read system uptime: $_"
+  }
   if ($timetosleep -gt 0) {
     Start-Sleep -Seconds $timetosleep
   }
 
   Write-Host "Shutting down..."
-  Stop-Computer
+  Stop-Computer -Force
 }
