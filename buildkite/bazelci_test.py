@@ -649,21 +649,86 @@ class ShellQuoting(unittest.TestCase):
 
 
 class InitialSteps(unittest.TestCase):
-    def test_blocks_config_changes_without_presubmit_auto_run_label(self):
+    def setUp(self):
+        # Isolate from Buildkite/BazelCI environment variables set by the CI
+        # runner itself (e.g., forked PR builds running this test suite).
+        clean_env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("BUILDKITE_", "BAZELCI_"))
+            and k != "DISABLE_MODIFIED_FILES_DETECTION"
+        }
+        env_patcher = mock.patch.dict(os.environ, clean_env, clear=True)
+        env_patcher.start()
+        self.addCleanup(env_patcher.stop)
+
+    def test_blocks_fork_prs_without_security_scan_or_auto_run_label(self):
+        base_env = {
+            "BUILDKITE_REPO": "https://github.com/bazel-contrib/rules_go.git",
+            "BUILDKITE_BRANCH": "fork:feature",
+            "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "main",
+            "BUILDKITE_PULL_REQUEST": "123",
+            "BUILDKITE_PULL_REQUEST_REPO": "https://github.com/fork/rules_go.git",
+            "BUILDKITE_PULL_REQUEST_LABELS": "",
+            "BUILDKITE_PIPELINE_SLUG": "rules-go-golang",
+            "BAZELCI_REQUIRE_PR_SECURITY_SCAN": "",
+        }
+        # Fork PR via BUILDKITE_PULL_REQUEST_REPO is blocked on non-config changes.
+        with mock.patch.dict(os.environ, base_env), mock.patch.object(
+            bazelci, "get_modified_files", return_value=["README.md"]
+        ):
+            steps = bazelci.create_initial_steps()
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(steps[0]["key"], "pr-manual-approval")
+
+        # Fork PR via fork:branch when BUILDKITE_PULL_REQUEST_REPO is empty is blocked.
+        with mock.patch.dict(
+            os.environ, {**base_env, "BUILDKITE_PULL_REQUEST_REPO": ""}
+        ), mock.patch.object(bazelci, "get_modified_files", return_value=["README.md"]):
+            steps = bazelci.create_initial_steps()
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(steps[0]["key"], "pr-manual-approval")
+
+        # In-repo PRs (empty or matching BUILDKITE_PULL_REQUEST_REPO) are not blocked for code.
+        for pr_repo in ("", "git://github.com/BAZEL-CONTRIB/rules_go"):
+            in_repo_env = {
+                **base_env,
+                "BUILDKITE_BRANCH": "feature",
+                "BUILDKITE_PULL_REQUEST_REPO": pr_repo,
+            }
+            with mock.patch.dict(os.environ, in_repo_env), mock.patch.object(
+                bazelci, "get_modified_files", return_value=["README.md"]
+            ):
+                self.assertEqual(bazelci.create_initial_steps(), [])
+
+        # In-repo PRs are not blocked, even when modifying CI config files.
+        with mock.patch.dict(
+            os.environ,
+            {**base_env, "BUILDKITE_BRANCH": "feature", "BUILDKITE_PULL_REQUEST_REPO": ""},
+        ), mock.patch.object(
+            bazelci, "get_modified_files", return_value=[".bazelci/presubmit.yml"]
+        ):
+            self.assertEqual(bazelci.create_initial_steps(), [])
+
+        with mock.patch.dict(
+            os.environ, {**base_env, "BUILDKITE_PULL_REQUEST_LABELS": "presubmit-auto-run"}
+        ), mock.patch.object(bazelci, "get_modified_files") as get_modified:
+            self.assertEqual(bazelci.create_initial_steps(), [])
+        get_modified.assert_not_called()
+
+        # Non-PR feature branch pushes are not blocked, even when modifying CI config files.
         with mock.patch.dict(
             os.environ,
             {
+                **base_env,
                 "BUILDKITE_BRANCH": "feature",
-                "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "main",
-                "BUILDKITE_PULL_REQUEST_LABELS": "",
+                "BUILDKITE_PULL_REQUEST": "false",
+                "BUILDKITE_PULL_REQUEST_REPO": "",
             },
         ), mock.patch.object(
             bazelci, "get_modified_files", return_value=[".bazelci/presubmit.yml"]
         ):
-            steps = bazelci.create_initial_steps()
-
-        self.assertEqual(len(steps), 1)
-        self.assertIn("block", steps[0])
+            self.assertEqual(bazelci.create_initial_steps(), [])
 
     def test_disallows_buildkite_changes(self):
         with mock.patch.dict(
@@ -1547,6 +1612,67 @@ class SmokeTestConfigTest(unittest.TestCase):
             and (not p.startswith("rbe_") or p == "rbe_ubuntu2404")
         }
         self.assertEqual(smoke_platforms, expected_platforms)
+
+
+class PublishVmImagePipelineTest(unittest.TestCase):
+    """Verify pipelines/publish-vm-image.yml gates all production steps to the default branch."""
+
+    _DEFAULT_BRANCH_COND = "build.branch == pipeline.default_branch"
+    _PROD_MARKERS = (
+        "promote_images.py",
+        "BAZEL_VM_NAMES",
+        "BAZEL_PROD_INSTANCE_GROUPS",
+        "--org=bazel",
+    )
+
+    @staticmethod
+    def _step_command_text(step):
+        raw = step.get("command", step.get("commands", ""))
+        if isinstance(raw, list):
+            return "\n".join(str(x) for x in raw)
+        return str(raw)
+
+    def _load_steps(self):
+        pipeline_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "..", "pipelines", "publish-vm-image.yml"
+        )
+        with open(pipeline_path, "r", encoding="utf-8") as f:
+            return yaml.safe_load(f)["steps"]
+
+    def test_production_steps_require_default_branch(self):
+        steps = self._load_steps()
+        promote_indices = [
+            i for i, s in enumerate(steps) if isinstance(s, dict) and "block" in s
+        ]
+        self.assertEqual(len(promote_indices), 1)
+        promote_idx = promote_indices[0]
+
+        prod_steps = [s for s in steps[promote_idx:] if isinstance(s, dict) and "wait" not in s]
+        self.assertGreaterEqual(len(prod_steps), 4)
+        for step in prod_steps:
+            cond = step.get("if", "")
+            self.assertIn(self._DEFAULT_BRANCH_COND, cond, msg=f"Missing branch guard on {step}")
+            self.assertNotIn("||", cond, msg=f"Disjunction may bypass branch guard on {step}")
+
+        self.assertIn('build.env("BAZEL_REFRESH_VM_IMAGE") != "1"', steps[promote_idx].get("if", ""))
+
+        for step in steps[:promote_idx]:
+            if not isinstance(step, dict):
+                continue
+            cmd = self._step_command_text(step)
+            for marker in self._PROD_MARKERS:
+                self.assertNotIn(marker, cmd, msg=f"Prod marker {marker!r} before promote block")
+            self.assertNotIn(self._DEFAULT_BRANCH_COND, step.get("if", ""))
+
+        prod_cmds = "\n".join(self._step_command_text(s) for s in prod_steps)
+        for marker in self._PROD_MARKERS:
+            self.assertIn(marker, prod_cmds)
+
+        annotate_steps = [
+            s for s in steps if isinstance(s, dict) and "skip-prod" in self._step_command_text(s)
+        ]
+        self.assertEqual(len(annotate_steps), 1)
+        self.assertEqual(annotate_steps[0].get("if"), "build.branch != pipeline.default_branch")
 
 
 class TestBinPackingSharding(unittest.TestCase):

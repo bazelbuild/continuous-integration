@@ -1563,6 +1563,9 @@ def collect_metrics_if_enabled(build_bep_path=None, test_bep_path=None):
                     "collect_metrics", collect_metrics_path
                 )
                 module = importlib.util.module_from_spec(spec)
+                # collect_metrics.py does `import bazelci`. The script directory
+                # is no longer on sys.path, so make this module importable by name.
+                sys.modules.setdefault("bazelci", sys.modules[__name__])
                 spec.loader.exec_module(module)
                 collect_metrics_and_push_to_bigquery = (
                     module.collect_metrics_and_push_to_bigquery
@@ -2124,6 +2127,20 @@ def is_pull_request():
     third_party_repo = os.getenv("BUILDKITE_PULL_REQUEST_REPO", "")
     pull_request = os.getenv("BUILDKITE_PULL_REQUEST", "false")
     return len(third_party_repo) > 0 or pull_request not in ("", "false")
+
+
+def is_fork_pull_request():
+    if not is_pull_request():
+        return False
+    pr_repo = os.getenv("BUILDKITE_PULL_REQUEST_REPO", "").strip()
+    if pr_repo:
+        base_repo = os.getenv("BUILDKITE_REPO", "").strip()
+        base_slug = parse_github_repo_slug(base_repo)
+        pr_slug = parse_github_repo_slug(pr_repo)
+        if base_slug and pr_slug:
+            return pr_slug.lower() != base_slug.lower()
+        return pr_repo.rstrip("/") != base_repo.rstrip("/")
+    return ":" in os.getenv("BUILDKITE_BRANCH", "")
 
 
 def print_bazel_version_info(bazel_binary, platform):
@@ -4193,20 +4210,15 @@ def create_initial_steps():
                 steps.append(security_block_step)
         return steps
 
-    modified_config_files = [f for f in modified_files if is_ci_config_file(f)]
-
-    if os.getenv("BUILDKITE_PIPELINE_SLUG", "") == "bazel-central-registry":
-        # BCR: Only block changes to BCR's own presubmit.yml file.
-        # yml files in modules are checked by bcr_presubmit.py.
-        modified_config_files = set([DEFAULT_PRESUBMIT_CONFIG_PATH]).intersection(
-            modified_config_files
-        )
-
-    if modified_config_files:
+    if is_fork_pull_request():
         steps.append(
             {
-                "block": "Please review changes to the following file(s) "
-                f"before unblocking the build: {' ,'.join(modified_config_files)}"
+                "key": "pr-manual-approval",
+                "block": (
+                    ":shield: Please review this forked pull request before unblocking the build. "
+                    "Add the `presubmit-auto-run` label for trusted contributors "
+                    "to skip this check on future commits."
+                ),
             }
         )
 
@@ -4218,12 +4230,6 @@ def has_presubmit_auto_run_label():
         label in PRESUBMIT_AUTO_RUN_LABELS
         for label in os.getenv("BUILDKITE_PULL_REQUEST_LABELS", "").split(",")
     )
-
-
-def is_ci_config_file(path):
-    if path.startswith((".github")):
-        return False
-    return ".bazelci" in path or path.endswith(".yml")
 
 
 def create_buildifier_step(buildifier_config):

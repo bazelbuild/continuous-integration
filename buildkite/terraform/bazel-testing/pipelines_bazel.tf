@@ -14,9 +14,10 @@ resource "buildkite_pipeline" "bcr-presubmit" {
     }
     steps = {
       commands = [
-        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/pcloudy-bcr-test/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
-        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/pcloudy-bcr-test/buildkite/bazel-central-registry/bcr_presubmit.py?$(date +%s)\" -o bcr_presubmit.py",
-        "python3 bcr_presubmit.py bcr_presubmit"
+        "ci_dir=$(mktemp -d); export ci_dir",
+        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/pcloudy-bcr-test/buildkite/bazelci.py?$(date +%s)\" -o \"$$ci_dir/bazelci.py\"",
+        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/pcloudy-bcr-test/buildkite/bazel-central-registry/bcr_presubmit.py?$(date +%s)\" -o \"$$ci_dir/bcr_presubmit.py\"",
+        "python3 \"$$ci_dir/bcr_presubmit.py\" bcr_presubmit"
       ]
     }
   })
@@ -87,8 +88,9 @@ resource "buildkite_pipeline" "bazelisk-plus-incompatible-flags" {
     }
     steps = {
       commands = [
-        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/testing/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
-        "/bin/bash -c 'set -euo pipefail; python3 bazelci.py bazel_downstream_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "ci_dir=$(mktemp -d); export ci_dir",
+        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/testing/buildkite/bazelci.py?$(date +%s)\" -o \"$$ci_dir/bazelci.py\"",
+        "/bin/bash -c 'set -euo pipefail; python3 \"$$ci_dir/bazelci.py\" bazel_downstream_pipeline | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -111,8 +113,9 @@ resource "buildkite_pipeline" "bazel-at-head-plus-disabled" {
     envs = {}
     steps = {
       commands = [
-        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/testing/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
-        "/bin/bash -c 'set -euo pipefail; python3 bazelci.py bazel_downstream_pipeline --file_config=.bazelci/build_bazel_binaries.yml --test_disabled_projects | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "ci_dir=$(mktemp -d); export ci_dir",
+        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/testing/buildkite/bazelci.py?$(date +%s)\" -o \"$$ci_dir/bazelci.py\"",
+        "/bin/bash -c 'set -euo pipefail; python3 \"$$ci_dir/bazelci.py\" bazel_downstream_pipeline --file_config=.bazelci/build_bazel_binaries.yml --test_disabled_projects | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -137,8 +140,9 @@ resource "buildkite_pipeline" "bazel-at-head-plus-downstream" {
     }
     steps = {
       commands = [
-        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/testing/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
-        "/bin/bash -c 'set -euo pipefail; python3 bazelci.py bazel_downstream_pipeline --file_config=.bazelci/build_bazel_binaries.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "ci_dir=$(mktemp -d); export ci_dir",
+        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/testing/buildkite/bazelci.py?$(date +%s)\" -o \"$$ci_dir/bazelci.py\"",
+        "/bin/bash -c 'set -euo pipefail; python3 \"$$ci_dir/bazelci.py\" bazel_downstream_pipeline --file_config=.bazelci/build_bazel_binaries.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -162,8 +166,9 @@ resource "buildkite_pipeline" "bazel-bazel-github-presubmit" {
     }
     steps = {
       commands = [
-        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/testing/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
-        "/bin/bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "ci_dir=$(mktemp -d); export ci_dir",
+        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/testing/buildkite/bazelci.py?$(date +%s)\" -o \"$$ci_dir/bazelci.py\"",
+        "/bin/bash -c 'set -euo pipefail; python3 \"$$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -189,9 +194,10 @@ resource "buildkite_pipeline" "bazel-bazel" {
     }
     steps = {
       commands = [
-        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/testing/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
-        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/testing/buildkite/collect_metrics.py?$(date +%s)\" -o collect_metrics.py",
-        "/bin/bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/postsubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
+        "ci_dir=$(mktemp -d); export ci_dir",
+        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/testing/buildkite/bazelci.py?$(date +%s)\" -o \"$$ci_dir/bazelci.py\"",
+        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/testing/buildkite/collect_metrics.py?$(date +%s)\" -o \"$$ci_dir/collect_metrics.py\"",
+        "/bin/bash -c 'set -euo pipefail; python3 \"$$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/postsubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -220,10 +226,11 @@ resource "buildkite_pipeline" "bcr-compatibility-test" {
     }
     steps = {
       commands = [
-        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/select_top_modules/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
-        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/select_top_modules/buildkite/bazel-central-registry/bcr_presubmit.py?$(date +%s)\" -o bcr_presubmit.py",
-        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/select_top_modules/buildkite/bazel-central-registry/bcr_compatibility.py?$(date +%s)\" -o bcr_compatibility.py",
-        "python3 bcr_compatibility.py"
+        "ci_dir=$(mktemp -d); export ci_dir",
+        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/select_top_modules/buildkite/bazelci.py?$(date +%s)\" -o \"$$ci_dir/bazelci.py\"",
+        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/select_top_modules/buildkite/bazel-central-registry/bcr_presubmit.py?$(date +%s)\" -o \"$$ci_dir/bcr_presubmit.py\"",
+        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/select_top_modules/buildkite/bazel-central-registry/bcr_compatibility.py?$(date +%s)\" -o \"$$ci_dir/bcr_compatibility.py\"",
+        "python3 \"$$ci_dir/bcr_compatibility.py\""
       ]
     }
   })
@@ -249,11 +256,12 @@ resource "buildkite_pipeline" "test-bazel-for-ci-metrics" {
     steps = {
       queue = "metrics-test"
       commands = [
-        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/testing/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
-        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/testing/buildkite/collect_metrics.py?$(date +%s)\" -o collect_metrics.py",
+        "ci_dir=$(mktemp -d); export ci_dir",
+        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/testing/buildkite/bazelci.py?$(date +%s)\" -o \"$$ci_dir/bazelci.py\"",
+        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/testing/buildkite/collect_metrics.py?$(date +%s)\" -o \"$$ci_dir/collect_metrics.py\"",
         "python3 -m pip install --upgrade pip setuptools wheel",
         "python3 -m pip install google-cloud-bigquery requests",
-        "/bin/bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --http_config=https://raw.githubusercontent.com/bazelbuild/bazel/refs/heads/test-metrics/.bazelci/postsubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'",
+        "/bin/bash -c 'set -euo pipefail; python3 \"$$ci_dir/bazelci.py\" project_pipeline --http_config=https://raw.githubusercontent.com/bazelbuild/bazel/refs/heads/test-metrics/.bazelci/postsubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'",
       ]
     }
   })
