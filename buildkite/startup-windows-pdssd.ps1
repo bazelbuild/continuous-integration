@@ -13,6 +13,9 @@ Add-Type -AssemblyName "System.IO.Compression.FileSystem"
 Write-Host "Creating build folder on PD-SSD..."
 Remove-Item "C:\b" -Recurse -Force -ErrorAction Ignore
 New-Item "C:\b" -ItemType "directory"
+if (Test-Path "c:\buildkite\bazeltest_repo_cache") {
+  New-Item -ItemType Junction -Path "C:\b\bazeltest_repo_cache" -Target "c:\buildkite\bazeltest_repo_cache"
+}
 
 ## Setup environment variables.
 Write-Host "Setting environment variables..."
@@ -55,7 +58,7 @@ IF "%BUILDKITE_PIPELINE_SLUG%"=="google-rules-java-presubmit" SET BUILDKITE_GIT_
 
 Write-Host "Creating Buildkite agent pre-exit hook..."
 $buildkite_preexit_hook = @"
-wmic pagefile list /format:list
+powershell -NoProfile -Command "Get-CimInstance -ClassName Win32_PageFileUsage | Format-List"
 "@
 [System.IO.File]::WriteAllLines("c:\buildkite\hooks\pre-exit.bat", $buildkite_preexit_hook)
 

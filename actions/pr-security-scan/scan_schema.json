@@ -1,0 +1,63 @@
+{
+  "type": "object",
+  "description": "Structured security scan result for a GitHub pull request before CI execution.",
+  "properties": {
+    "verdict": {
+      "type": "string",
+      "enum": ["SAFE", "CONCERN"],
+      "description": "Overall CI security verdict. Use SAFE only when no CI/supply-chain security concerns are found; otherwise CONCERN."
+    },
+    "confidence": {
+      "type": "string",
+      "enum": ["HIGH", "MEDIUM", "LOW"],
+      "description": "Confidence in the verdict. LOW confidence is treated as CONCERN (fail-closed) by the deterministic post-step."
+    },
+    "summary": {
+      "type": "string",
+      "description": "Concise 1-3 sentence summary of the security assessment in plain technical English."
+    },
+    "findings": {
+      "type": "array",
+      "description": "List of concrete security concerns found (empty array when verdict is SAFE).",
+      "items": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW"],
+            "description": "Severity of the security concern."
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "CREDENTIAL_EXFILTRATION",
+              "SANDBOX_ESCAPE",
+              "CI_CONFIG_TAMPERING",
+              "ARBITRARY_CODE_EXECUTION",
+              "NETWORK_EXFILTRATION",
+              "OBFUSCATION",
+              "SUPPLY_CHAIN",
+              "PROMPT_INJECTION",
+              "OTHER"
+            ],
+            "description": "Security concern category."
+          },
+          "path": {
+            "type": "string",
+            "description": "Repository-relative file path associated with the finding (or empty string if PR-level)."
+          },
+          "line": {
+            "type": "integer",
+            "description": "Optional 1-based line number in the PR head file (0 if not applicable)."
+          },
+          "explanation": {
+            "type": "string",
+            "description": "Concise explanation of why this change is a security risk if executed on CI."
+          }
+        },
+        "required": ["severity", "category", "path", "explanation"]
+      }
+    }
+  },
+  "required": ["verdict", "confidence", "summary", "findings"]
+}

@@ -54,6 +54,11 @@ def worker():
             timestamp = datetime.now().strftime("%Y%m%dt%H%M%S")
             template_name = "{}-{}".format(instance_group_name, timestamp)
 
+            if "subnet" in item:
+                template_region = region or (zone.rsplit("-", 1)[0] if zone else None)
+                if template_region:
+                    item["region"] = template_region
+
             # Create the new instance template.
             gcloud.create_instance_template(template_name, project=project, **item)
             print("Created instance template {}".format(template_name))

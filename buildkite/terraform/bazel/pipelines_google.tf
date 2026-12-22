@@ -3,11 +3,14 @@ resource "buildkite_pipeline" "clion-plugin-google" {
   repository     = "https://github.com/bazelbuild/intellij.git"
   default_branch = "google"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {},
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    },
     steps = {
       commands = [
-        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
-        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/clion.yml | tee /dev/tty | buildkite-agent pipeline upload'"
+        "ci_dir=$(mktemp -d); export ci_dir",
+        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$$ci_dir/bazelci.py\"",
+        "bash -c 'set -euo pipefail; python3 \"$$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/clion.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -59,8 +62,9 @@ resource "buildkite_pipeline" "google-logging" {
     envs = {},
     steps = {
       commands = [
-        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
-        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload'"
+        "ci_dir=$(mktemp -d); export ci_dir",
+        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$$ci_dir/bazelci.py\"",
+        "bash -c 'set -euo pipefail; python3 \"$$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -77,9 +81,9 @@ resource "buildkite_pipeline" "google-logging" {
   provider_settings = {
     trigger_mode                                  = "code"
     build_branches                                = true
-    build_pull_requests                           = true
+    build_pull_requests                           = false
     build_tags                                    = false
-    build_pull_request_forks                      = true
+    build_pull_request_forks                      = false
     build_pull_request_ready_for_review           = false
     build_pull_request_labels_changed             = false
     build_pull_request_base_branch_changed        = false
@@ -110,8 +114,9 @@ resource "buildkite_pipeline" "github-dot-com-googleapis-google-cloud-cpp" {
     envs = {},
     steps = {
       commands = [
-        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
-        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload'"
+        "ci_dir=$(mktemp -d); export ci_dir",
+        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$$ci_dir/bazelci.py\"",
+        "bash -c 'set -euo pipefail; python3 \"$$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/presubmit.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -128,9 +133,9 @@ resource "buildkite_pipeline" "github-dot-com-googleapis-google-cloud-cpp" {
   provider_settings = {
     trigger_mode                                  = "code"
     build_branches                                = true
-    build_pull_requests                           = true
+    build_pull_requests                           = false
     build_tags                                    = false
-    build_pull_request_forks                      = true
+    build_pull_request_forks                      = false
     build_pull_request_ready_for_review           = false
     build_pull_request_labels_changed             = false
     build_pull_request_base_branch_changed        = false

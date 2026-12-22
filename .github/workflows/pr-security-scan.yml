@@ -1,0 +1,104 @@
+name: PR Security Scan
+
+on:
+  workflow_call:
+    inputs:
+      pr_number:
+        description: 'Pull request number to scan (defaults to triggering pull request)'
+        required: false
+        type: string
+        default: ''
+      status_context:
+        description: 'GitHub commit status context name published on the PR head commit'
+        required: false
+        type: string
+        default: 'bazelci/security-scan'
+      bypass_label:
+        description: 'Manual reviewer label that marks a PR as trusted and skips scanning (empty string disables)'
+        required: false
+        type: string
+        default: 'presubmit-auto-run'
+      notify_on_concern:
+        description: 'Optional comma- or newline-separated additional GitHub usernames or org/team slugs to cc in concern comments (@bazelbuild/bazel-oss is always notified)'
+        required: false
+        type: string
+        default: ''
+      trusted_users:
+        description: 'Comma- or whitespace-separated list of additional GitHub logins that skip scanning. Matched by login (not account ID), so prefer this for bots; GitHub App bots must include the [bot] suffix (e.g. dependabot[bot]).'
+        required: false
+        type: string
+        default: ''
+      gemini_model:
+        description: 'Gemini model name'
+        required: false
+        type: string
+        default: 'gemini-4-neon'
+    secrets:
+      gemini_api_key:
+        description: 'Gemini API key used by Antigravity CLI'
+        required: false
+    outputs:
+      verdict:
+        description: 'Security scan verdict (SAFE, CONCERN, TRUSTED, BYPASSED, or SKIPPED)'
+        value: ${{ jobs.scan.outputs.verdict }}
+      commit_status:
+        description: 'Published GitHub commit status state (success, failure, error, or empty)'
+        value: ${{ jobs.scan.outputs.commit_status }}
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    if: >-
+      github.event_name != 'pull_request_target' ||
+      (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
+      (inputs.bypass_label != '' && github.event.label.name == inputs.bypass_label)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
+    concurrency:
+      group: pr-security-scan-${{ inputs.pr_number || github.event.pull_request.number || github.run_id }}-${{ github.event.pull_request.head.sha || 'dispatch' }}
+      cancel-in-progress: true
+    outputs:
+      verdict: ${{ steps.security_scan.outputs.verdict }}
+      commit_status: ${{ steps.security_scan.outputs.commit_status }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        with:
+          egress-policy: block
+          # play.googleapis.com:443 is used for Antigravity CLI background telemetry uploads;
+          # blocking it logs periodic i/o timeout errors and adds a 5s shutdown timeout.
+          allowed-endpoints: >
+            generativelanguage.googleapis.com:443
+            play.googleapis.com:443
+            api.github.com:443
+            github.com:443
+            storage.googleapis.com:443
+
+      - name: Checkout repository default branch
+        # SECURITY: Always check out the default branch rather than the untrusted PR head
+        # so pull_request_target never executes untrusted code from a fork PR.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch || 'master' }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Run Bazel CI PR Security Scanner
+        id: security_scan
+        uses: $/actions/pr-security-scan
+        with:
+          github_token: ${{ github.token }}
+          pr_number: ${{ inputs.pr_number || github.event.pull_request.number }}
+          status_context: ${{ inputs.status_context }}
+          bypass_label: ${{ inputs.bypass_label }}
+          notify_on_concern: ${{ inputs.notify_on_concern }}
+          trusted_users: ${{ inputs.trusted_users }}
+          gemini_api_key: ${{ secrets.gemini_api_key }}
+          gemini_model: ${{ inputs.gemini_model }}

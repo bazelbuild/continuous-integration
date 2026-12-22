@@ -21,13 +21,17 @@
 
 
 import argparse
+import base64
+import json
 import os
 import pathlib
 import re
 import sys
 import subprocess
 import shutil
+import tempfile
 import time
+import urllib.parse
 import yaml
 
 import bazelci
@@ -50,28 +54,9 @@ def is_valid_module_identifier(module_name, module_version):
         MODULE_VERSION_RE.match(module_version)
     )
 
-BUILDKITE_ORG = os.environ.get("BUILDKITE_ORGANIZATION_SLUG", "bazel")
-
 SCRIPT_URL = "https://raw.githubusercontent.com/bazelbuild/continuous-integration/{}/buildkite/bazel-central-registry/bcr_presubmit.py?{}".format(
     bazelci.GITHUB_REF, int(time.time())
 )
-
-CI_MACHINE_NUM = {
-    "bazel": {
-        "default": 140,
-        "windows": 30,
-        "macos_arm64": 95,
-        "macos": 138,
-        "arm64": 55,
-    },
-    "bazel-testing": {
-        "default": 10,
-        "windows": 10,
-        "macos_arm64": 2,
-        "macos": 10,
-        "arm64": 5,
-    },
-}[BUILDKITE_ORG]
 
 # The percentage of CI resource that can be used by bcr-presubmit and bcr-compatibility pipelines.
 CI_RESOURCE_PERCENTAGE = int(os.environ.get('CI_RESOURCE_PERCENTAGE', -1))
@@ -212,13 +197,11 @@ def add_presubmit_jobs(module_name, module_version, task_configs, pipeline_steps
             )
         )
         commands = [bazelci.fetch_ci_scripts_command(), fetch_bcr_presubmit_py_command(), command]
-        queue = bazelci.PLATFORMS[platform_name].get("queue", "default")
-        if CI_RESOURCE_PERCENTAGE == -1:
-            concurrency = concurrency_group = None
-        else:
-            concurrency = max(1, (CI_RESOURCE_PERCENTAGE * CI_MACHINE_NUM[queue]) // 100)
-            concurrency_group = f"bcr-presubmit-test-queue-{queue}"
+        concurrency, concurrency_group = bazelci.calculate_concurrency(
+            platform_name, "bcr-presubmit-test-queue", CI_RESOURCE_PERCENTAGE
+        )
         if low_priority:
+            queue = bazelci.PLATFORMS[platform_name].get("queue", "default")
             concurrency = 5 if concurrency is None else min(5, concurrency)
             concurrency_group = f"bcr-presubmit-test-queue-{queue}-low-priority"
         pipeline_steps.append(bazelci.create_step(label, commands, platform_name, concurrency=concurrency, concurrency_group=concurrency_group, priority=-100 if low_priority else None))
@@ -244,7 +227,7 @@ def scratch_file(root, relative_path, lines=None, mode="w"):
     return abspath
 
 
-def create_anonymous_repo(module_name, module_version, root=None):
+def create_anonymous_repo(module_name, module_version, root=None, distdir=None):
     """Create an anonymous Bazel module which depends on the target module."""
     if not root:
         root = pathlib.Path(bazelci.get_repositories_root())
@@ -252,11 +235,48 @@ def create_anonymous_repo(module_name, module_version, root=None):
     scratch_file(root, "WORKSPACE")
     scratch_file(root, "BUILD")
     scratch_file(root, "MODULE.bazel", ["bazel_dep(name = '%s', version = '%s')" % (module_name, module_version)])
-    scratch_file(root, ".bazelrc", [
+    bazelrc = [
         "common --enable_bzlmod",
         "common --registry=%s" % BCR_REPO_DIR.as_uri(),
-    ])
+    ]
+    if distdir:
+        bazelrc.append("common --distdir=%s" % distdir.as_posix())
+    scratch_file(root, ".bazelrc", bazelrc)
     return root
+
+
+def get_source_artifact_dir(module_name, module_version):
+    return f"bcr_sources/{module_name}/{module_version}"
+
+
+def fetch_source(module_name, module_version):
+    """Uploads the module's source archive, so the test jobs don't each download it."""
+    with open(get_source_json(module_name, module_version), "r") as f:
+        source = json.load(f)
+    if "integrity" not in source:
+        return
+    root = create_anonymous_repo(module_name, module_version)
+    cache = root.joinpath(".repository_cache")
+    bazelci.execute_command(["bazel", "--batch"] + bazelci.common_startup_flags()
+                            + ["fetch", f"--repository_cache={cache}", "--lockfile_mode=off", "--repo", f"@{module_name}"],
+                            cwd=root)
+    # Bazel looks an archive up in a --distdir by the base name of its URL.
+    artifact = "%s/%s" % (get_source_artifact_dir(module_name, module_version), urllib.parse.urlparse(source["url"]).path.rsplit("/", 1)[-1])
+    algorithm, _, digest = source["integrity"].partition("-")
+    root.joinpath(artifact).parent.mkdir(parents=True)
+    shutil.copy(cache.joinpath("content_addressable", algorithm, base64.b64decode(digest).hex(), "file"), root.joinpath(artifact))
+    bazelci.execute_command(["buildkite-agent", "artifact", "upload", artifact], cwd=root)
+
+
+def download_source(module_name, module_version):
+    """Returns a --distdir with the archive fetch_source uploaded, if it did."""
+    root = pathlib.Path(tempfile.mkdtemp())
+    artifact_dir = get_source_artifact_dir(module_name, module_version)
+    # Artifact paths use forward slashes, also on Windows.
+    bazelci.execute_command(["buildkite-agent", "artifact", "download", f"{artifact_dir}/*", str(root)], fail_if_nonzero=False)
+    distdir = root.joinpath(artifact_dir)
+    distdir.mkdir(parents=True, exist_ok=True)
+    return distdir
 
 
 def read(path):
@@ -264,7 +284,18 @@ def read(path):
         return file.read()
 
 
-def prepare_test_module_repo(module_name, module_version, overwrite_bazel_version=None, root=None, suppress_log=False):
+def bazel_major_version(version):
+    """Returns the leading integer major of a Bazel version, or 0 if there is none.
+
+    Bazelisk allows a "<fork>/" prefix (e.g. "devhusdk/9.3.3-dx.1"); the prefix
+    is not part of the version, so it is stripped before parsing.
+    """
+    version = version.rsplit("/", 1)[-1]
+    major = version.split(".", 1)[0]
+    return int(major) if major.isdigit() else 0
+
+
+def prepare_test_module_repo(module_name, module_version, overwrite_bazel_version=None, root=None, suppress_log=False, distdir=None):
     """Prepare the test module repo and the presubmit yml file it should use"""
     suppress_log or bazelci.print_collapsed_group(":information_source: Prepare test module repo")
     if not root:
@@ -299,14 +330,11 @@ def prepare_test_module_repo(module_name, module_version, overwrite_bazel_versio
             # bazelisk syntax avoids having to pick a specific minor. Unlike
             # ".x", it also matches release candidates, so it still resolves
             # for a major that has no release yet.
-            def major(v):
-                m = v.split(".", 1)[0]
-                return int(m) if m.isdigit() else 0
-            vendor_bazel_version = "%d.*" % max(major(v) for v in bazel_versions)
+            vendor_bazel_version = "%d.*" % max(bazel_major_version(v) for v in bazel_versions)
         else:
             vendor_bazel_version = "latest"
     suppress_log or bazelci.eprint(f"* Preparing test module source with Bazel {vendor_bazel_version}")
-    anonymous_module_root = create_anonymous_repo(module_name, module_version, root = root.joinpath(".temp_anonymous_module"))
+    anonymous_module_root = create_anonymous_repo(module_name, module_version, root = root.joinpath(".temp_anonymous_module"), distdir=distdir)
 
     # vendoring requires plus in repo names, which is off by default in Bazel 7.x, so
     # always pass the --incompatible_use_plus_in_repo_names explicitly
@@ -370,10 +398,23 @@ def run_test(repo_location, task_config_file, task, overwrite_bazel_version=None
 
 
 def validate_existing_modules_are_not_modified():
-    # Get all files that are Modified, Renamed, or Deleted.
+    # Get all files that are not newly added (Modified, Deleted, Type-changed, etc.).
+    # Disable rename detection so renamed files are reported as Deleted at their original path.
     bazelci.print_expanded_group("Checking if existing modules are not modified")
     output = subprocess.check_output(
-        ["git", "diff", "main...HEAD", "--diff-filter=MRD", "--name-only", "-z", "--pretty=format:"]
+        [
+            "git",
+            "diff",
+            "main...HEAD",
+            "--no-renames",
+            # Lowercase 'a' excludes Added (A) files, so git reports all changes to
+            # existing files including Modified (M), Deleted (D), and Type-changed (T,
+            # e.g. replacing a regular file with a symlink).
+            "--diff-filter=a",
+            "--name-only",
+            "-z",
+            "--pretty=format:",
+        ]
     )
 
     # Check if any of the source.json, MODULE.bazel, or patch files are changed for an existing module.
@@ -398,9 +439,11 @@ def validate_existing_modules_are_not_modified():
         bazelci.eprint("No existing module was changed.")
 
 
-def validate_files_outside_of_modules_dir_are_not_modified(modules):
-    # If no modules are changed at the same time, then we don't need to perform this check.
-    if not modules:
+def validate_files_outside_of_modules_dir_are_not_modified(
+    modules, modules_with_metadata_change=None
+):
+    # Skip this check when neither modules nor metadata files are changed.
+    if not modules and not modules_with_metadata_change:
         return
     bazelci.print_expanded_group("Checking if any file changes outside of modules/")
     output = subprocess.check_output(
@@ -409,7 +452,7 @@ def validate_files_outside_of_modules_dir_are_not_modified(modules):
     changed_files = [f for f in output.split("\0") if f]
     if changed_files:
         error(
-            "The following files should not be changed when adding a new module version:\n"
+            "The following files should not be changed when modifying modules:\n"
             + "\n".join(changed_files)
         )
     else:
@@ -467,20 +510,48 @@ def file_exists_in_main_branch(file_path):
     return result.stdout.strip() != ""
 
 
+VALID_GIT_FILE_MODES = frozenset({"100644", "100755"})
+
+
+def validate_no_symlinks_in_modules():
+    bazelci.print_expanded_group("Checking that modules/ contains no symlinks")
+    output = subprocess.check_output(
+        ["git", "ls-tree", "-r", "-z", "HEAD", "--", "modules", ".gitmodules"]
+    ).decode("utf-8")
+    disallowed = []
+    for entry in output.split("\0"):
+        if not entry:
+            continue
+        metadata, path = entry.split("\t", 1)
+        mode = metadata.split(" ", 1)[0]
+        if path == ".gitmodules" or mode not in VALID_GIT_FILE_MODES:
+            disallowed.append(f"{path} (mode {mode})")
+    if disallowed:
+        error(
+            "Only regular files are allowed under modules/ (no symlinks or submodules):\n"
+            + "\n".join(disallowed)
+        )
+    else:
+        bazelci.eprint("No symlinks or submodules found under modules/.")
+
+
 def should_wait_bcr_maintainer_review(modules, pr_labels):
     """Validate the changes and decide whether the presubmit should wait for a BCR maintainer review.
     Returns False if all changes look good and the presubmit can proceed.
     Returns True if the changes should block follow up presubmit jobs until a BCR maintainer triggers them.
     Throws an error if the changes violate BCR policies or the BCR validations fail.
     """
+    # Reject symlinks under modules/ before inspecting module files.
+    validate_no_symlinks_in_modules()
+
     # If existing modules are changed, fail the presubmit.
     validate_existing_modules_are_not_modified()
 
-    # If files outside of the modules/ directory are changed, fail the presubmit.
-    validate_files_outside_of_modules_dir_are_not_modified(modules)
-
     # Get modules with metadata.json changes.
     modules_with_metadata_change = get_modules_with_metadata_change()
+
+    # If files outside of the modules/ directory are changed, fail the presubmit.
+    validate_files_outside_of_modules_dir_are_not_modified(modules, modules_with_metadata_change)
 
     # Run BCR validations on target modules and decide if the presubmit jobs should be blocked.
     return should_bcr_validation_block_presubmit(modules, modules_with_metadata_change, pr_labels)
@@ -543,16 +614,39 @@ def maybe_enable_bazelisk_migrate(module_name, module_version, overwrite_bazel_v
     bazelci.eprint(f"INCOMPATIBLE_FLAGS are set to {os.environ['INCOMPATIBLE_FLAGS']}")
 
 
+def maybe_prepend_pr_security_scan_block_step(pipeline_steps):
+    """Prepend a PR security scan block step when required and not bypassed."""
+    if (
+        not pipeline_steps
+        or not bazelci.require_pr_security_scan()
+        or not bazelci.is_pull_request()
+        or bazelci.has_presubmit_auto_run_label()
+    ):
+        return False
+    security_block_step = bazelci.create_pr_security_scan_block_step()
+    if security_block_step:
+        pipeline_steps.insert(0, security_block_step)
+        return True
+    return False
+
+
 def upload_jobs_to_pipeline(pipeline_steps):
     """Upload jobs to Buildkite in batches."""
     BATCH_SIZE = 2000
 
-    # Make sure all jobs depends on the block step explicitly
-    # if we need multiple batches and the first step is a block step.
-    if len(pipeline_steps) > BATCH_SIZE and "block" in pipeline_steps[0]:
-        pipeline_steps[0]["key"] = "wait_for_approval"
-        for step in pipeline_steps[1:]:
-            step["depends_on"] = "wait_for_approval"
+    # Steps don't wait for block or wait steps from an earlier upload, so if
+    # we need multiple batches, make each step depend on the last of them
+    # explicitly. A step with depends_on would skip a wait step, so it has to
+    # depend on the wait step too.
+    if len(pipeline_steps) > BATCH_SIZE:
+        key = None
+        for step in pipeline_steps:
+            if "block" in step:
+                key = step.setdefault("key", "wait_for_approval")
+            elif "wait" in step:
+                key = step.setdefault("key", "wait_for_sources")
+            elif key:
+                step["depends_on"] = key
 
     for i in range(0, len(pipeline_steps), BATCH_SIZE):
         batch = pipeline_steps[i:i + BATCH_SIZE]
@@ -560,7 +654,7 @@ def upload_jobs_to_pipeline(pipeline_steps):
         bazelci.eprint(f"Uploading batch {i // BATCH_SIZE + 1} of {len(pipeline_steps) // BATCH_SIZE + 1}")
         try:
             subprocess.run(
-                ["buildkite-agent", "pipeline", "upload"],
+                ["buildkite-agent", "pipeline", "upload", "--no-interpolation"],
                 input=yaml.dump({"steps": batch}).encode(),
                 check=True,
             )
@@ -577,6 +671,10 @@ def main(argv=None):
     subparsers = parser.add_subparsers(dest="subparsers_name")
 
     subparsers.add_parser("bcr_presubmit")
+
+    fetch_source_parser = subparsers.add_parser("fetch_source")
+    fetch_source_parser.add_argument("--module_name", type=str)
+    fetch_source_parser.add_argument("--module_version", type=str)
 
     anonymous_module_runner = subparsers.add_parser("anonymous_module_runner")
     anonymous_module_runner.add_argument("--module_name", type=str)
@@ -598,9 +696,23 @@ def main(argv=None):
             bazelci.eprint("No target module versions detected in this branch!")
 
         pr_labels = get_labels_from_pr()
+        wait_bcr_maintainer_review = should_wait_bcr_maintainer_review(modules, pr_labels)
         low_priority = "low-ci-priority" in pr_labels
+        # BCR checkouts from before the script was added don't have the check.
+        check_toolchain_registrations = (
+            "skip-toolchain-registrations-check" not in pr_labels
+            and BCR_REPO_DIR.joinpath("tools", "toolchain_registrations.py").exists()
+        )
         pipeline_steps = []
+        fetch_source_steps = []
         for module_name, module_version in modules:
+            platform_name = bazelci.DEFAULT_PLATFORM
+            command = '%s bcr_presubmit.py fetch_source --module_name="%s" --module_version="%s"' % (bazelci.PLATFORMS[platform_name]["python"], module_name, module_version)
+            step = bazelci.create_step(f"{module_name}@{module_version} - fetch source", [bazelci.fetch_ci_scripts_command(), fetch_bcr_presubmit_py_command(), command], platform_name)
+            # If this fails, the test jobs download the archive themselves.
+            step["soft_fail"] = True
+            fetch_source_steps.append(step)
+
             previous_size = len(pipeline_steps)
             configs = get_anonymous_module_task_config(module_name, module_version)
             add_presubmit_jobs(module_name, module_version, configs.get("tasks", {}), pipeline_steps, low_priority=low_priority)
@@ -610,17 +722,33 @@ def main(argv=None):
             if len(pipeline_steps) == previous_size:
                 error("No pipeline steps generated for %s@%s. Please check the configuration." % (module_name, module_version))
 
-        if should_wait_bcr_maintainer_review(modules, pr_labels):
-            pipeline_steps.insert(0, {"block": "Wait on BCR maintainer review", "blocked_state": "running"})
+            if check_toolchain_registrations:
+                # Fails if the module's non-dev toolchain registrations are for types it doesn't own.
+                platform_name = bazelci.DEFAULT_PLATFORM
+                command = '%s tools/toolchain_registrations.py --check="%s@%s"' % (bazelci.PLATFORMS[platform_name]["python"], module_name, module_version)
+                concurrency, concurrency_group = bazelci.calculate_concurrency(platform_name, "bcr-presubmit-test-queue", CI_RESOURCE_PERCENTAGE)
+                pipeline_steps.append(bazelci.create_step(f"{module_name}@{module_version} - toolchain registrations", [command], platform_name, concurrency=concurrency, concurrency_group=concurrency_group))
+
+        if fetch_source_steps:
+            pipeline_steps = fetch_source_steps + [{"wait": None, "continue_on_failure": True}] + pipeline_steps
+        if (
+            not maybe_prepend_pr_security_scan_block_step(pipeline_steps)
+            and wait_bcr_maintainer_review
+        ):
+            pipeline_steps.insert(
+                0, {"block": "Wait on BCR maintainer review", "blocked_state": "running"}
+            )
 
         upload_jobs_to_pipeline(pipeline_steps)
+    elif args.subparsers_name == "fetch_source":
+        fetch_source(args.module_name, args.module_version)
     elif args.subparsers_name == "anonymous_module_runner":
-        repo_location = create_anonymous_repo(args.module_name, args.module_version)
+        repo_location = create_anonymous_repo(args.module_name, args.module_version, distdir=download_source(args.module_name, args.module_version))
         config_file = get_presubmit_yml(args.module_name, args.module_version)
         maybe_enable_bazelisk_migrate(args.module_name, args.module_version, args.overwrite_bazel_version, args.task, config_file)
         return run_test(repo_location, config_file, args.task, args.overwrite_bazel_version)
     elif args.subparsers_name == "test_module_runner":
-        repo_location, config_file = prepare_test_module_repo(args.module_name, args.module_version, args.overwrite_bazel_version)
+        repo_location, config_file = prepare_test_module_repo(args.module_name, args.module_version, args.overwrite_bazel_version, distdir=download_source(args.module_name, args.module_version))
         maybe_enable_bazelisk_migrate(args.module_name, args.module_version, args.overwrite_bazel_version, args.task, config_file)
         return run_test(repo_location, config_file, args.task, args.overwrite_bazel_version)
     else:

@@ -1,0 +1,189 @@
+name: 'Bazel CI PR Security Scanner'
+description: 'Stages PR diffs safely without checking out untrusted code, runs Antigravity CLI (read-only) for CI security scanning, and publishes a GitHub commit status.'
+
+inputs:
+  github_token:
+    description: 'GitHub token used in deterministic steps to read PR metadata, publish commit statuses, and post findings comments (never passed to Antigravity CLI)'
+    required: true
+  pr_number:
+    description: 'Pull request number to scan'
+    required: true
+  status_context:
+    description: 'GitHub commit status context name published on the PR head commit'
+    required: false
+    default: 'bazelci/security-scan'
+  bypass_label:
+    description: 'Label that a reviewer can manually add to mark a PR as trusted and skip scanning (empty string disables; never added automatically)'
+    required: false
+    default: 'presubmit-auto-run'
+  notify_on_concern:
+    description: 'Optional comma- or newline-separated additional GitHub usernames or org/team slugs to cc in concern comments (@bazelbuild/bazel-oss is always notified)'
+    required: false
+    default: ''
+  trusted_users:
+    description: 'Comma- or whitespace-separated list of additional GitHub logins that skip scanning. Matched by login (not account ID), so prefer this for bots; GitHub App bots must include the [bot] suffix (e.g. dependabot[bot]).'
+    required: false
+    default: ''
+  gemini_api_key:
+    description: 'Gemini API key'
+    required: false
+    default: ''
+  gemini_model:
+    description: 'Gemini model name'
+    required: false
+    default: 'gemini-4-neon'
+
+outputs:
+  verdict:
+    description: 'Security scan verdict (SAFE, CONCERN, TRUSTED, BYPASSED, or SKIPPED)'
+    value: ${{ steps.apply_result.outputs.verdict || steps.prepare_context.outputs.verdict }}
+  commit_status:
+    description: 'Published GitHub commit status state (success, failure, error, or empty if skipped)'
+    value: ${{ steps.apply_result.outputs.commit_status || steps.prepare_context.outputs.commit_status }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Prepare PR security scan context
+      id: prepare_context
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github_token }}
+        GEMINI_API_KEY_SET: ${{ inputs.gemini_api_key != '' && 'true' || 'false' }}
+        REPOSITORY: ${{ github.repository }}
+        EVENT_NAME: ${{ github.event_name }}
+        EVENT_ACTION: ${{ github.event.action }}
+        EVENT_LABEL: ${{ github.event.label.name }}
+        RUN_ID: ${{ github.run_id }}
+        PR_NUMBER: ${{ inputs.pr_number }}
+        STATUS_CONTEXT: ${{ inputs.status_context }}
+        BYPASS_LABEL: ${{ inputs.bypass_label }}
+        NOTIFY_ON_CONCERN: ${{ inputs.notify_on_concern }}
+        TRUSTED_USERS: ${{ inputs.trusted_users }}
+      run: |-
+        set -euo pipefail
+        STATE_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/pr-security-scan.XXXXXX")"
+        STAGE_DIR="$(mktemp -d "${PWD}/.pr-security-scan.XXXXXX")"
+        echo "state_dir=${STATE_DIR}" >> "${GITHUB_OUTPUT}"
+        echo "stage_dir=${STAGE_DIR}" >> "${GITHUB_OUTPUT}"
+        SCAN_STATE_DIR="${STATE_DIR}" SCAN_STAGE_DIR="${STAGE_DIR}" python3 "${{ github.action_path }}/prepare_context.py"
+
+    - name: Install Antigravity CLI
+      if: steps.prepare_context.outputs.should_run == 'true'
+      id: install_agy
+      shell: bash
+      env:
+        AGY_TARBALL_URL: 'https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/linux-x64/cli_linux_x64.tar.gz'
+        AGY_TARBALL_SHA512: 'b14aeb6be86ba4111ed327e18c6b7b624bb17d34dbf9d72b9e3abb77af7caf1108a45fe6f480764f1e95adeb684bc4112642bc0ce4d5a7637a6eef74edf85e0a'
+      run: |-
+        set -euo pipefail
+        AGY_BIN_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/agy-bin.XXXXXX")"
+        TARBALL_FILE="$(mktemp "${RUNNER_TEMP:-/tmp}/agy.XXXXXX.tar.gz")"
+        trap 'rm -f "${TARBALL_FILE}"' EXIT
+
+        curl -fsSL --retry 3 --retry-delay 2 -o "${TARBALL_FILE}" "${AGY_TARBALL_URL}"
+        echo "${AGY_TARBALL_SHA512}  ${TARBALL_FILE}" | sha512sum -c -
+        tar -xzf "${TARBALL_FILE}" -C "${AGY_BIN_DIR}" antigravity
+        mv "${AGY_BIN_DIR}/antigravity" "${AGY_BIN_DIR}/agy"
+        chmod +x "${AGY_BIN_DIR}/agy"
+        echo "agy_bin=${AGY_BIN_DIR}/agy" >> "${GITHUB_OUTPUT}"
+        echo "agy_bin_dir=${AGY_BIN_DIR}" >> "${GITHUB_OUTPUT}"
+
+    - name: Run Gemini PR security scan
+      if: steps.prepare_context.outputs.should_run == 'true' && steps.install_agy.outcome == 'success'
+      id: gemini_security_scan
+      shell: bash
+      env:
+        AGY_BIN: ${{ steps.install_agy.outputs.agy_bin }}
+        SCAN_STATE_DIR: ${{ steps.prepare_context.outputs.state_dir }}
+        GEMINI_API_KEY: ${{ inputs.gemini_api_key }}
+        GEMINI_MODEL: ${{ inputs.gemini_model }}
+        AGY_CLI_NONINTERACTIVE_HEADLESS: '1'
+        AGY_CLI_MODEL_API_MAX_RETRIES: '10'
+      run: |-
+        set -euo pipefail
+        SETTINGS_FILE="$(mktemp "${RUNNER_TEMP:-/tmp}/agy-settings.XXXXXX.json")"
+        trap 'rm -f "${SETTINGS_FILE}"' EXIT
+
+        if [[ ! "${GEMINI_MODEL}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+          echo "::error::Invalid GEMINI_MODEL value."
+          echo "cli_failed=true" >> "${GITHUB_OUTPUT}"
+          exit 0
+        fi
+
+        python3 - "${SETTINGS_FILE}" <<'PY'
+        import json, os, sys
+        ws = os.path.realpath(os.getcwd())
+        settings = {
+            "modelProvider": "gemini",
+            "allowNonWorkspaceAccess": False,
+            "permissions": {
+                "allow": [f"read_file({ws})"],
+                "deny": [
+                    f"read_file({ws}/.git)",
+                    "read_file(/proc)",
+                    "read_file(/sys)",
+                    "read_file(/etc)",
+                    "read_file(/tmp)",
+                    "read_file(/var)",
+                    "read_file(/root)",
+                    "write_file(*)",
+                    "command(*)",
+                    "read_url(*)",
+                    "execute_url(*)",
+                    "download_url(*)",
+                    "mcp(*)",
+                    "escalate_admin(*)",
+                ],
+            },
+        }
+        with open(sys.argv[1], "w", encoding="utf-8") as f:
+            json.dump(settings, f, indent=2)
+        PY
+
+        if ! timeout --signal=TERM --kill-after=30 600 \
+          env -u GITHUB_TOKEN -u GH_TOKEN -u ACTIONS_RUNTIME_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+          "${AGY_BIN}" \
+          --output-format json \
+          --json-schema "${{ github.action_path }}/scan_schema.json" \
+          --model "${GEMINI_MODEL}" \
+          --disable-slash-commands \
+          --settings "${SETTINGS_FILE}" \
+          --log-file "${SCAN_STATE_DIR}/cli.log" \
+          < "${SCAN_STATE_DIR}/prompt.md" \
+          > "${SCAN_STATE_DIR}/stdout.log" \
+          2> "${SCAN_STATE_DIR}/stderr.log"; then
+          echo "::error::Antigravity CLI exited with an error or timed out."
+          cat "${SCAN_STATE_DIR}/stderr.log" >&2 || true
+          tail -n 100 "${SCAN_STATE_DIR}/cli.log" >&2 || true
+          echo "cli_failed=true" >> "${GITHUB_OUTPUT}"
+          exit 0
+        fi
+        echo "cli_failed=false" >> "${GITHUB_OUTPUT}"
+
+    - name: Apply security scan result
+      if: (success() || failure()) && steps.prepare_context.outputs.should_run == 'true'
+      id: apply_result
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github_token }}
+        SCAN_STATE_DIR: ${{ steps.prepare_context.outputs.state_dir }}
+        NOTIFY_ON_CONCERN: ${{ inputs.notify_on_concern }}
+        CLI_FAILED: ${{ (steps.install_agy.outcome != 'success' || steps.gemini_security_scan.outcome != 'success' || steps.gemini_security_scan.outputs.cli_failed != 'false') && 'true' || 'false' }}
+      run: |-
+        set -euo pipefail
+        python3 "${{ github.action_path }}/apply_result.py"
+
+    - name: Cleanup temporary files
+      if: always()
+      shell: bash
+      env:
+        AGY_BIN_DIR: ${{ steps.install_agy.outputs.agy_bin_dir }}
+        SCAN_STATE_DIR: ${{ steps.prepare_context.outputs.state_dir }}
+        SCAN_STAGE_DIR: ${{ steps.prepare_context.outputs.stage_dir }}
+      run: |-
+        for dir in "${AGY_BIN_DIR}" "${SCAN_STATE_DIR}" "${SCAN_STAGE_DIR}"; do
+          if [[ -n "${dir}" ]]; then
+            rm -rf "${dir}"
+          fi
+        done

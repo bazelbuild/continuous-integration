@@ -4,11 +4,14 @@ resource "buildkite_pipeline" "intellij-plugin-aspect" {
   repository     = "https://github.com/bazelbuild/intellij.git"
   default_branch = "master"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {}
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    }
     steps = {
       commands = [
-        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
-        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/aspect.yml | tee /dev/tty | buildkite-agent pipeline upload'"
+        "ci_dir=$(mktemp -d); export ci_dir",
+        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$$ci_dir/bazelci.py\"",
+        "bash -c 'set -euo pipefail; python3 \"$$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/aspect.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -56,11 +59,14 @@ resource "buildkite_pipeline" "intellij-plugin-google" {
   description    = "Tests the Bazel IntelliJ plugin from google branch with IntelliJ IDEA Community Edition"
   default_branch = "google"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {},
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    },
     steps = {
       commands = [
-        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
-        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/intellij.yml | tee /dev/tty | buildkite-agent pipeline upload'"
+        "ci_dir=$(mktemp -d); export ci_dir",
+        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$$ci_dir/bazelci.py\"",
+        "bash -c 'set -euo pipefail; python3 \"$$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/intellij.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -107,11 +113,14 @@ resource "buildkite_pipeline" "intellij-plugin-aspect-google" {
   repository     = "https://github.com/bazelbuild/intellij.git"
   default_branch = "google"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {},
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    },
     steps = {
       commands = [
-        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
-        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/aspect.yml | tee /dev/tty | buildkite-agent pipeline upload'"
+        "ci_dir=$(mktemp -d); export ci_dir",
+        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$$ci_dir/bazelci.py\"",
+        "bash -c 'set -euo pipefail; python3 \"$$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/aspect.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })
@@ -159,11 +168,14 @@ resource "buildkite_pipeline" "intellij-ue-plugin-google" {
   description    = "Tests the Bazel IntelliJ plugin from google branch with IntelliJ IDEA Ultimate"
   default_branch = "google"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {},
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    },
     steps = {
       commands = [
-        "curl -sS \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o bazelci.py",
-        "bash -c 'set -euo pipefail; python3 bazelci.py project_pipeline --file_config=.bazelci/intellij-ue.yml | tee /dev/tty | buildkite-agent pipeline upload'"
+        "ci_dir=$(mktemp -d); export ci_dir",
+        "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$$ci_dir/bazelci.py\"",
+        "bash -c 'set -euo pipefail; python3 \"$$ci_dir/bazelci.py\" project_pipeline --file_config=.bazelci/intellij-ue.yml | tee /dev/tty | buildkite-agent pipeline upload --no-interpolation'"
       ]
     }
   })

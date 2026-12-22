@@ -22,8 +22,11 @@ os.environ["BUILDKITE_PIPELINE_SLUG"] = "test"
 import bazelci
 import json
 import shlex
+import shutil
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 import yaml
@@ -646,21 +649,86 @@ class ShellQuoting(unittest.TestCase):
 
 
 class InitialSteps(unittest.TestCase):
-    def test_blocks_config_changes_without_presubmit_auto_run_label(self):
+    def setUp(self):
+        # Isolate from Buildkite/BazelCI environment variables set by the CI
+        # runner itself (e.g., forked PR builds running this test suite).
+        clean_env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("BUILDKITE_", "BAZELCI_"))
+            and k != "DISABLE_MODIFIED_FILES_DETECTION"
+        }
+        env_patcher = mock.patch.dict(os.environ, clean_env, clear=True)
+        env_patcher.start()
+        self.addCleanup(env_patcher.stop)
+
+    def test_blocks_fork_prs_without_security_scan_or_auto_run_label(self):
+        base_env = {
+            "BUILDKITE_REPO": "https://github.com/bazel-contrib/rules_go.git",
+            "BUILDKITE_BRANCH": "fork:feature",
+            "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "main",
+            "BUILDKITE_PULL_REQUEST": "123",
+            "BUILDKITE_PULL_REQUEST_REPO": "https://github.com/fork/rules_go.git",
+            "BUILDKITE_PULL_REQUEST_LABELS": "",
+            "BUILDKITE_PIPELINE_SLUG": "rules-go-golang",
+            "BAZELCI_REQUIRE_PR_SECURITY_SCAN": "",
+        }
+        # Fork PR via BUILDKITE_PULL_REQUEST_REPO is blocked on non-config changes.
+        with mock.patch.dict(os.environ, base_env), mock.patch.object(
+            bazelci, "get_modified_files", return_value=["README.md"]
+        ):
+            steps = bazelci.create_initial_steps()
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(steps[0]["key"], "pr-manual-approval")
+
+        # Fork PR via fork:branch when BUILDKITE_PULL_REQUEST_REPO is empty is blocked.
+        with mock.patch.dict(
+            os.environ, {**base_env, "BUILDKITE_PULL_REQUEST_REPO": ""}
+        ), mock.patch.object(bazelci, "get_modified_files", return_value=["README.md"]):
+            steps = bazelci.create_initial_steps()
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(steps[0]["key"], "pr-manual-approval")
+
+        # In-repo PRs (empty or matching BUILDKITE_PULL_REQUEST_REPO) are not blocked for code.
+        for pr_repo in ("", "git://github.com/BAZEL-CONTRIB/rules_go"):
+            in_repo_env = {
+                **base_env,
+                "BUILDKITE_BRANCH": "feature",
+                "BUILDKITE_PULL_REQUEST_REPO": pr_repo,
+            }
+            with mock.patch.dict(os.environ, in_repo_env), mock.patch.object(
+                bazelci, "get_modified_files", return_value=["README.md"]
+            ):
+                self.assertEqual(bazelci.create_initial_steps(), [])
+
+        # In-repo PRs are not blocked, even when modifying CI config files.
+        with mock.patch.dict(
+            os.environ,
+            {**base_env, "BUILDKITE_BRANCH": "feature", "BUILDKITE_PULL_REQUEST_REPO": ""},
+        ), mock.patch.object(
+            bazelci, "get_modified_files", return_value=[".bazelci/presubmit.yml"]
+        ):
+            self.assertEqual(bazelci.create_initial_steps(), [])
+
+        with mock.patch.dict(
+            os.environ, {**base_env, "BUILDKITE_PULL_REQUEST_LABELS": "presubmit-auto-run"}
+        ), mock.patch.object(bazelci, "get_modified_files") as get_modified:
+            self.assertEqual(bazelci.create_initial_steps(), [])
+        get_modified.assert_not_called()
+
+        # Non-PR feature branch pushes are not blocked, even when modifying CI config files.
         with mock.patch.dict(
             os.environ,
             {
+                **base_env,
                 "BUILDKITE_BRANCH": "feature",
-                "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "main",
-                "BUILDKITE_PULL_REQUEST_LABELS": "",
+                "BUILDKITE_PULL_REQUEST": "false",
+                "BUILDKITE_PULL_REQUEST_REPO": "",
             },
         ), mock.patch.object(
             bazelci, "get_modified_files", return_value=[".bazelci/presubmit.yml"]
         ):
-            steps = bazelci.create_initial_steps()
-
-        self.assertEqual(len(steps), 1)
-        self.assertIn("block", steps[0])
+            self.assertEqual(bazelci.create_initial_steps(), [])
 
     def test_disallows_buildkite_changes(self):
         with mock.patch.dict(
@@ -758,6 +826,362 @@ class InitialSteps(unittest.TestCase):
         ), mock.patch.object(bazelci, "fetch_base_branch") as fetch_base_branch:
             self.assertEqual(bazelci.get_modified_files("abc1234"), [])
             fetch_base_branch.assert_not_called()
+
+    def test_parse_github_repo_slug(self):
+        self.assertEqual(
+            bazelci.parse_github_repo_slug("https://github.com/bazelbuild/bazel.git"),
+            "bazelbuild/bazel",
+        )
+        self.assertEqual(
+            bazelci.parse_github_repo_slug("https://github.com/bazel-contrib/rules_go"),
+            "bazel-contrib/rules_go",
+        )
+        self.assertEqual(
+            bazelci.parse_github_repo_slug("git@github.com:bazelbuild/continuous-integration.git"),
+            "bazelbuild/continuous-integration",
+        )
+        self.assertIsNone(
+            bazelci.parse_github_repo_slug("https://bazel.googlesource.com/bazel.git")
+        )
+        self.assertIsNone(bazelci.parse_github_repo_slug(""))
+
+    def test_pr_security_scan_passes_on_success_status(self):
+        sha = "a" * 40
+        with mock.patch.dict(
+            os.environ,
+            {
+                "BUILDKITE_BRANCH": "fork:feature",
+                "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "master",
+                "BUILDKITE_PULL_REQUEST": "33430",
+                "BUILDKITE_REPO": "https://github.com/bazelbuild/bazel.git",
+                "BUILDKITE_COMMIT": sha,
+                "BUILDKITE_PULL_REQUEST_LABELS": "",
+                "BAZELCI_REQUIRE_PR_SECURITY_SCAN": "true",
+            },
+        ), mock.patch.object(
+            bazelci, "get_pr_security_scan_github_token", return_value=""
+        ), mock.patch.object(
+            bazelci,
+            "fetch_github_commit_status",
+            return_value=("success", "No CI security concerns found", "https://example.com/run"),
+        ), mock.patch.object(bazelci, "get_modified_files", return_value=["src/Foo.java"]):
+            steps = bazelci.create_initial_steps()
+
+        self.assertEqual(steps, [])
+
+    def test_pr_security_scan_blocks_on_failure_even_with_presubmit_auto_run_label(self):
+        sha = "b" * 40
+        with mock.patch.dict(
+            os.environ,
+            {
+                "BUILDKITE_BRANCH": "fork:feature",
+                "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "master",
+                "BUILDKITE_PULL_REQUEST": "33430",
+                "BUILDKITE_REPO": "https://github.com/bazelbuild/bazel.git",
+                "BUILDKITE_COMMIT": sha,
+                "BUILDKITE_PULL_REQUEST_LABELS": "presubmit-auto-run",
+                "BAZELCI_REQUIRE_PR_SECURITY_SCAN": "true",
+            },
+        ), mock.patch.object(
+            bazelci, "get_pr_security_scan_github_token", return_value=""
+        ), mock.patch.object(
+            bazelci,
+            "fetch_github_commit_status",
+            return_value=(
+                "failure",
+                "Security concern(s) detected; manual review required",
+                "https://github.com/bazelbuild/bazel/pull/33430#issuecomment-1",
+            ),
+        ), mock.patch.object(bazelci, "get_modified_files", return_value=["src/Foo.java"]):
+            steps = bazelci.create_initial_steps()
+
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(steps[0]["key"], "pr-security-scan")
+        self.assertIn("flagged security concerns", steps[0]["block"])
+        self.assertIn("issuecomment-1", steps[0]["prompt"])
+
+    def test_pr_security_scan_polls_until_success(self):
+        sha = "c" * 40
+        responses = [
+            ("missing", "not yet reported", ""),
+            ("pending", "Running automated PR security scan...", "https://example.com/run"),
+            ("success", "No CI security concerns found", "https://example.com/run"),
+        ]
+        with mock.patch.object(
+            bazelci, "fetch_github_commit_status", side_effect=responses
+        ) as mock_fetch, mock.patch("time.sleep") as mock_sleep:
+            state, desc, _ = bazelci.wait_for_pr_security_scan_status(
+                "bazelbuild/bazel", sha, timeout_seconds=60, poll_interval_seconds=5
+            )
+
+        self.assertEqual(state, "success")
+        self.assertEqual(desc, "No CI security concerns found")
+        self.assertEqual(mock_fetch.call_count, 3)
+        self.assertEqual(mock_sleep.call_count, 2)
+
+    def test_pr_security_scan_retries_not_found_briefly(self):
+        sha = "c" * 40
+        responses = [
+            ("not_found", "not found", ""),
+            ("not_found", "not found", ""),
+            ("success", "Clean", ""),
+        ]
+        with mock.patch.object(
+            bazelci, "fetch_github_commit_status", side_effect=responses
+        ) as mock_fetch, mock.patch("time.sleep"):
+            state, _, _ = bazelci.wait_for_pr_security_scan_status(
+                "bazelbuild/bazel", sha, timeout_seconds=120, poll_interval_seconds=10
+            )
+        self.assertEqual(state, "success")
+        self.assertEqual(mock_fetch.call_count, 3)
+
+        always_404 = [("not_found", "not found", "")] * (
+            bazelci.PR_SECURITY_SCAN_MAX_NOT_FOUND_RETRIES + 2
+        )
+        with mock.patch.object(
+            bazelci, "fetch_github_commit_status", side_effect=always_404
+        ) as mock_fetch, mock.patch("time.sleep"):
+            state, _, _ = bazelci.wait_for_pr_security_scan_status(
+                "bazelbuild/bazel", sha, timeout_seconds=120, poll_interval_seconds=10
+            )
+        self.assertEqual(state, "not_found")
+        self.assertEqual(mock_fetch.call_count, bazelci.PR_SECURITY_SCAN_MAX_NOT_FOUND_RETRIES + 1)
+
+    def test_pr_security_scan_times_out_and_blocks(self):
+        sha = "d" * 40
+        with mock.patch.dict(
+            os.environ,
+            {
+                "BUILDKITE_BRANCH": "fork:feature",
+                "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "master",
+                "BUILDKITE_PULL_REQUEST": "33430",
+                "BUILDKITE_REPO": "https://github.com/bazelbuild/bazel.git",
+                "BUILDKITE_COMMIT": sha,
+                "BUILDKITE_PULL_REQUEST_LABELS": "",
+                "BAZELCI_REQUIRE_PR_SECURITY_SCAN": "true",
+            },
+        ), mock.patch.object(
+            bazelci, "PR_SECURITY_SCAN_TIMEOUT_SECONDS", 0
+        ), mock.patch.object(
+            bazelci, "get_pr_security_scan_github_token", return_value=""
+        ), mock.patch.object(
+            bazelci,
+            "fetch_github_commit_status",
+            return_value=("pending", "Still running", "https://example.com/run"),
+        ), mock.patch.object(bazelci, "get_modified_files", return_value=["src/Foo.java"]):
+            steps = bazelci.create_initial_steps()
+
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(steps[0]["key"], "pr-security-scan")
+        self.assertIn("did not finish in time", steps[0]["block"])
+
+    def test_pr_security_scan_non_github_repo_fails_closed(self):
+        with mock.patch.dict(
+            os.environ,
+            {
+                "BUILDKITE_BRANCH": "fork:feature",
+                "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "master",
+                "BUILDKITE_PULL_REQUEST": "33430",
+                "BUILDKITE_REPO": "https://bazel.googlesource.com/bazel.git",
+                "BUILDKITE_COMMIT": "e" * 40,
+                "BUILDKITE_PULL_REQUEST_LABELS": "",
+                "BAZELCI_REQUIRE_PR_SECURITY_SCAN": "true",
+            },
+        ), mock.patch.object(bazelci, "get_modified_files", return_value=["src/Foo.java"]):
+            steps = bazelci.create_initial_steps()
+
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(steps[0]["key"], "pr-security-scan")
+        self.assertIn("repository or commit SHA", steps[0]["block"])
+
+    def test_fetch_github_commit_status_paginates_and_uses_auth_header(self):
+        page1 = mock.MagicMock(status_code=200)
+        page1.json.return_value = {
+            "statuses": [{"context": "other/check", "state": "success", "description": "ok"}]
+        }
+        page1.headers = {
+            "Link": '<https://api.github.com/repos/bazelbuild/bazel/commits/aaa/status?page=2>; rel="next"'
+        }
+        page2 = mock.MagicMock(status_code=200)
+        page2.json.return_value = {
+            "statuses": [
+                {
+                    "context": "bazelci/security-scan",
+                    "state": "success",
+                    "description": "Clean",
+                    "target_url": "https://github.com/run/1",
+                }
+            ]
+        }
+        page2.headers = {}
+
+        with mock.patch.object(bazelci.requests, "get", side_effect=[page1, page2]) as mock_get:
+            state, desc, url = bazelci.fetch_github_commit_status(
+                "bazelbuild/bazel", "a" * 40, github_token="tok"
+            )
+
+        self.assertEqual((state, desc, url), ("success", "Clean", "https://github.com/run/1"))
+        self.assertEqual(mock_get.call_count, 2)
+        self.assertEqual(mock_get.call_args_list[0][1]["headers"]["Authorization"], "Bearer tok")
+
+    def test_fetch_github_commit_status_auth_and_rate_limit_errors(self):
+        unauth = mock.MagicMock(status_code=401, headers={})
+        with mock.patch.object(bazelci.requests, "get", return_value=unauth):
+            state, desc, _ = bazelci.fetch_github_commit_status(
+                "bazelbuild/bazel", "a" * 40, github_token="bad"
+            )
+        self.assertEqual(state, "error")
+        self.assertIn("401", desc)
+
+        rate_limited = mock.MagicMock(status_code=403, headers={"X-RateLimit-Remaining": "0"})
+        with mock.patch.object(bazelci.requests, "get", return_value=rate_limited):
+            state, desc, _ = bazelci.fetch_github_commit_status("bazelbuild/bazel", "a" * 40)
+        self.assertEqual(state, "transient_error")
+        self.assertIn("rate limit", desc)
+
+        rate_limited_past_deadline = mock.MagicMock(
+            status_code=403, headers={"X-RateLimit-Remaining": "0", "Retry-After": "120"}
+        )
+        with mock.patch.object(bazelci.requests, "get", return_value=rate_limited_past_deadline):
+            state, desc, _ = bazelci.fetch_github_commit_status(
+                "bazelbuild/bazel", "a" * 40, max_wait_seconds=30
+            )
+        self.assertEqual(state, "error")
+        self.assertIn("resets in", desc)
+
+        forbidden = mock.MagicMock(status_code=403, headers={"X-RateLimit-Remaining": "4999"})
+        with mock.patch.object(bazelci.requests, "get", return_value=forbidden):
+            state, desc, _ = bazelci.fetch_github_commit_status("bazelbuild/bazel", "a" * 40)
+        self.assertEqual(state, "error")
+        self.assertIn("403", desc)
+
+        non_dict = mock.MagicMock(status_code=200, headers={})
+        non_dict.json.return_value = ["unexpected"]
+        with mock.patch.object(bazelci.requests, "get", return_value=non_dict):
+            state, desc, _ = bazelci.fetch_github_commit_status("bazelbuild/bazel", "a" * 40)
+        self.assertEqual(state, "transient_error")
+        self.assertIn("Unexpected JSON", desc)
+
+        non_list_statuses = mock.MagicMock(status_code=200, headers={})
+        non_list_statuses.json.return_value = {"statuses": 123}
+        with mock.patch.object(bazelci.requests, "get", return_value=non_list_statuses):
+            state, desc, _ = bazelci.fetch_github_commit_status("bazelbuild/bazel", "a" * 40)
+        self.assertEqual(state, "transient_error")
+        self.assertIn("Unexpected statuses", desc)
+
+    def test_pr_security_scan_skipped_for_non_pr_builds(self):
+        with mock.patch.dict(
+            os.environ,
+            {
+                "BUILDKITE_BRANCH": "feature-branch",
+                "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "master",
+                "BUILDKITE_PULL_REQUEST": "false",
+                "BUILDKITE_PULL_REQUEST_REPO": "",
+                "BUILDKITE_PULL_REQUEST_LABELS": "",
+                "BAZELCI_REQUIRE_PR_SECURITY_SCAN": "true",
+            },
+        ), mock.patch.object(
+            bazelci, "create_pr_security_scan_block_step"
+        ) as mock_scan, mock.patch.object(
+            bazelci, "get_modified_files", return_value=["src/Foo.java"]
+        ):
+            steps = bazelci.create_initial_steps()
+
+        self.assertEqual(steps, [])
+        mock_scan.assert_not_called()
+
+    def test_pr_security_scan_not_bypassed_by_fork_branch_named_master(self):
+        sha = "f" * 40
+        with mock.patch.dict(
+            os.environ,
+            {
+                "BUILDKITE_BRANCH": "master",
+                "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "master",
+                "BUILDKITE_PULL_REQUEST": "33430",
+                "BUILDKITE_PULL_REQUEST_REPO": "https://github.com/attacker/bazel.git",
+                "BUILDKITE_REPO": "https://github.com/bazelbuild/bazel.git",
+                "BUILDKITE_COMMIT": sha,
+                "BUILDKITE_PULL_REQUEST_LABELS": "",
+                "BAZELCI_REQUIRE_PR_SECURITY_SCAN": "true",
+            },
+        ), mock.patch.object(
+            bazelci, "get_pr_security_scan_github_token", return_value=""
+        ), mock.patch.object(
+            bazelci,
+            "fetch_github_commit_status",
+            return_value=("failure", "Sandbox escape detected", "https://example.com/c"),
+        ), mock.patch.object(bazelci, "get_modified_files", return_value=["src/Foo.java"]):
+            steps = bazelci.create_initial_steps()
+
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(steps[0]["key"], "pr-security-scan")
+
+    def test_pr_security_scan_skips_modified_config_files_block(self):
+        sha = "1" * 40
+        with mock.patch.dict(
+            os.environ,
+            {
+                "BUILDKITE_BRANCH": "fork:feature",
+                "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "master",
+                "BUILDKITE_PULL_REQUEST": "33430",
+                "BUILDKITE_REPO": "https://github.com/bazelbuild/bazel.git",
+                "BUILDKITE_COMMIT": sha,
+                "BUILDKITE_PULL_REQUEST_LABELS": "",
+                "BAZELCI_REQUIRE_PR_SECURITY_SCAN": "true",
+            },
+        ), mock.patch.object(
+            bazelci, "get_pr_security_scan_github_token", return_value=""
+        ), mock.patch.object(
+            bazelci,
+            "fetch_github_commit_status",
+            return_value=("success", "No CI security concerns found", "https://example.com/run"),
+        ), mock.patch.object(
+            bazelci, "get_modified_files", return_value=[".bazelci/presubmit.yml"]
+        ):
+            steps = bazelci.create_initial_steps()
+
+        self.assertEqual(steps, [])
+
+    def test_pr_security_scan_still_disallows_buildkite_changes(self):
+        sha = "2" * 40
+        with mock.patch.dict(
+            os.environ,
+            {
+                "BUILDKITE_BRANCH": "fork:feature",
+                "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "master",
+                "BUILDKITE_PULL_REQUEST": "33430",
+                "BUILDKITE_REPO": "https://github.com/bazelbuild/bazel.git",
+                "BUILDKITE_COMMIT": sha,
+                "BUILDKITE_PULL_REQUEST_LABELS": "presubmit-auto-run",
+                "BAZELCI_REQUIRE_PR_SECURITY_SCAN": "true",
+            },
+        ), mock.patch.object(
+            bazelci, "create_pr_security_scan_block_step"
+        ) as mock_scan, mock.patch.object(
+            bazelci, "get_modified_files", return_value=[".buildkite/hooks/post-checkout"]
+        ):
+            with self.assertRaisesRegex(
+                bazelci.BuildkiteException, "continuous-integration"
+            ):
+                bazelci.create_initial_steps()
+
+        mock_scan.assert_not_called()
+
+    def test_bazelci_cli_ignores_shadowing_modules_in_checkout(self):
+        bazelci_src = os.path.abspath(bazelci.__file__)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            shutil.copy2(bazelci_src, os.path.join(tmpdir, "bazelci.py"))
+            for poisoned in ("argparse.py", "requests.py", "yaml.py"):
+                with open(os.path.join(tmpdir, poisoned), "w", encoding="utf-8") as f:
+                    f.write("raise RuntimeError('poisoned import executed')\n")
+            res = subprocess.run(
+                [sys.executable, "bazelci.py", "--help"],
+                cwd=tmpdir,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
 
 class FetchCiScripts(unittest.TestCase):
     def test_curl_download_command(self):
@@ -968,15 +1392,64 @@ class ExecuteCommandTimeout(unittest.TestCase):
         with self.assertRaises(bazelci.subprocess.TimeoutExpired):
             bazelci.execute_command(["sleep", "5"], timeout=0.2)
 
-    def test_upload_test_logs_from_bep_does_not_raise_on_timeout(self):
+
+class UploadTestLogsFromBep(unittest.TestCase):
+    def _upload(self, process, test_finished):
         with mock.patch.object(
             bazelci, "download_bazelci_agent", return_value="bazelci-agent"
-        ), mock.patch.object(
-            bazelci,
-            "execute_command",
-            side_effect=bazelci.subprocess.TimeoutExpired(cmd="bazelci-agent", timeout=7200),
-        ):
-            bazelci.upload_test_logs_from_bep("bep.json", "/tmp", monitor_flaky_tests=False)
+        ), mock.patch.object(bazelci.subprocess, "Popen", return_value=process):
+            bazelci.upload_test_logs_from_bep(
+                "bep.json", "/tmp", monitor_flaky_tests=False, test_finished=test_finished
+            )
+
+    def test_uploader_is_not_limited_while_tests_run(self):
+        test_finished = threading.Event()
+        tests_finished_at_wait = []
+
+        def wait(timeout=None):
+            tests_finished_at_wait.append(test_finished.is_set())
+            return 0
+
+        process = mock.Mock()
+        process.wait.side_effect = wait
+        process.poll.return_value = 0
+
+        upload = threading.Thread(target=self._upload, args=(process, test_finished))
+        upload.start()
+        upload.join(timeout=0.2)
+        self.assertTrue(upload.is_alive())
+        process.wait.assert_not_called()
+
+        test_finished.set()
+        upload.join(timeout=10)
+        self.assertFalse(upload.is_alive())
+        self.assertEqual(tests_finished_at_wait, [True])
+        process.wait.assert_called_once_with(timeout=bazelci._BEP_UPLOAD_GRACE_PERIOD_SECONDS)
+        process.kill.assert_not_called()
+
+    def test_uploader_is_killed_after_grace_period(self):
+        test_finished = threading.Event()
+        test_finished.set()
+        process = mock.Mock()
+        process.wait.side_effect = [
+            bazelci.subprocess.TimeoutExpired(cmd="bazelci-agent", timeout=1),
+            -9,
+        ]
+        process.poll.return_value = None
+
+        self._upload(process, test_finished)
+
+        process.kill.assert_called_once_with()
+
+    def test_uploader_failure_is_raised(self):
+        test_finished = threading.Event()
+        test_finished.set()
+        process = mock.Mock()
+        process.wait.return_value = 1
+        process.poll.return_value = 1
+
+        with self.assertRaises(bazelci.subprocess.CalledProcessError):
+            self._upload(process, test_finished)
 
 
 class EolPlatforms(unittest.TestCase):
@@ -1140,6 +1613,67 @@ class SmokeTestConfigTest(unittest.TestCase):
             and (not p.startswith("rbe_") or p == "rbe_ubuntu2404")
         }
         self.assertEqual(smoke_platforms, expected_platforms)
+
+
+class PublishVmImagePipelineTest(unittest.TestCase):
+    """Verify pipelines/publish-vm-image.yml gates all production steps to the default branch."""
+
+    _DEFAULT_BRANCH_COND = "build.branch == pipeline.default_branch"
+    _PROD_MARKERS = (
+        "promote_images.py",
+        "BAZEL_VM_NAMES",
+        "BAZEL_PROD_INSTANCE_GROUPS",
+        "--org=bazel",
+    )
+
+    @staticmethod
+    def _step_command_text(step):
+        raw = step.get("command", step.get("commands", ""))
+        if isinstance(raw, list):
+            return "\n".join(str(x) for x in raw)
+        return str(raw)
+
+    def _load_steps(self):
+        pipeline_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "..", "pipelines", "publish-vm-image.yml"
+        )
+        with open(pipeline_path, "r", encoding="utf-8") as f:
+            return yaml.safe_load(f)["steps"]
+
+    def test_production_steps_require_default_branch(self):
+        steps = self._load_steps()
+        promote_indices = [
+            i for i, s in enumerate(steps) if isinstance(s, dict) and "block" in s
+        ]
+        self.assertEqual(len(promote_indices), 1)
+        promote_idx = promote_indices[0]
+
+        prod_steps = [s for s in steps[promote_idx:] if isinstance(s, dict) and "wait" not in s]
+        self.assertGreaterEqual(len(prod_steps), 4)
+        for step in prod_steps:
+            cond = step.get("if", "")
+            self.assertIn(self._DEFAULT_BRANCH_COND, cond, msg=f"Missing branch guard on {step}")
+            self.assertNotIn("||", cond, msg=f"Disjunction may bypass branch guard on {step}")
+
+        self.assertIn('build.env("BAZEL_REFRESH_VM_IMAGE") != "1"', steps[promote_idx].get("if", ""))
+
+        for step in steps[:promote_idx]:
+            if not isinstance(step, dict):
+                continue
+            cmd = self._step_command_text(step)
+            for marker in self._PROD_MARKERS:
+                self.assertNotIn(marker, cmd, msg=f"Prod marker {marker!r} before promote block")
+            self.assertNotIn(self._DEFAULT_BRANCH_COND, step.get("if", ""))
+
+        prod_cmds = "\n".join(self._step_command_text(s) for s in prod_steps)
+        for marker in self._PROD_MARKERS:
+            self.assertIn(marker, prod_cmds)
+
+        annotate_steps = [
+            s for s in steps if isinstance(s, dict) and "skip-prod" in self._step_command_text(s)
+        ]
+        self.assertEqual(len(annotate_steps), 1)
+        self.assertEqual(annotate_steps[0].get("if"), "build.branch != pipeline.default_branch")
 
 
 class TestBinPackingSharding(unittest.TestCase):
@@ -1422,6 +1956,617 @@ class CommandQuotingTest(unittest.TestCase):
             with self.subTest(bad=bad):
                 with self.assertRaises(bazelci.BuildkiteException):
                     bazelci.quote_arg("windows", bad)
+
+
+class RemoteCachingFlagsTest(unittest.TestCase):
+    def test_is_intel_mac(self):
+        self.assertTrue(bazelci.is_intel_mac("macos"))
+        self.assertFalse(bazelci.is_intel_mac("macos_arm64"))
+        self.assertFalse(bazelci.is_intel_mac("ubuntu2404"))
+        self.assertFalse(bazelci.is_intel_mac("windows"))
+
+        with mock.patch.object(bazelci.platform_module, "system", return_value="Darwin"):
+            with mock.patch.object(bazelci.platform_module, "machine", return_value="x86_64"):
+                self.assertTrue(bazelci.is_intel_mac())
+            with mock.patch.object(bazelci.platform_module, "machine", return_value="arm64"):
+                self.assertFalse(bazelci.is_intel_mac())
+
+        with mock.patch.object(bazelci.platform_module, "system", return_value="Linux"):
+            with mock.patch.object(bazelci.platform_module, "machine", return_value="x86_64"):
+                self.assertFalse(bazelci.is_intel_mac())
+
+    @mock.patch("subprocess.check_output", return_value=b"fake\n")
+    def test_macos_intel_uses_gcs_cache(self, _):
+        with mock.patch.object(bazelci, "is_mac", return_value=True):
+            flags = bazelci.remote_caching_flags("macos")
+            self.assertIn(
+                "--remote_cache=https://storage.googleapis.com/bazel-untrusted-build-cache",
+                flags,
+            )
+            self.assertNotIn(
+                "--remote_cache=remotebuildexecution.googleapis.com",
+                flags,
+            )
+            self.assertIn("--remote_timeout=3600", flags)
+            self.assertIn("--google_default_credentials", flags)
+
+    @mock.patch("subprocess.check_output", return_value=b"fake\n")
+    def test_macos_arm64_uses_rbe_cache(self, _):
+        with mock.patch.object(bazelci, "is_mac", return_value=True):
+            flags = bazelci.remote_caching_flags("macos_arm64")
+            self.assertIn(
+                "--remote_cache=remotebuildexecution.googleapis.com",
+                flags,
+            )
+            self.assertIn(
+                f"--remote_instance_name=projects/{bazelci.CLOUD_PROJECT}/instances/default_instance",
+                flags,
+            )
+            self.assertNotIn(
+                "--remote_cache=https://storage.googleapis.com/bazel-untrusted-build-cache",
+                flags,
+            )
+            self.assertIn("--remote_timeout=3600", flags)
+            self.assertIn("--google_default_credentials", flags)
+
+    def test_linux_uses_rbe_cache(self):
+        with mock.patch.object(bazelci, "is_mac", return_value=False):
+            flags = bazelci.remote_caching_flags("ubuntu2404")
+            self.assertIn(
+                "--remote_cache=remotebuildexecution.googleapis.com",
+                flags,
+            )
+            self.assertIn(
+                f"--remote_instance_name=projects/{bazelci.CLOUD_PROJECT}/instances/default_instance",
+                flags,
+            )
+            self.assertNotIn(
+                "--remote_cache=https://storage.googleapis.com/bazel-untrusted-build-cache",
+                flags,
+            )
+            self.assertIn("--remote_timeout=60", flags)
+            self.assertIn("--google_default_credentials", flags)
+            self.assertIn("--bes_backend=buildeventservice.googleapis.com", flags)
+
+    @mock.patch("subprocess.check_output", return_value=b"fake\n")
+    def test_macos_intel_trusted_uses_gcs_trusted_cache(self, _):
+        with mock.patch.object(bazelci, "is_mac", return_value=True), \
+             mock.patch.object(bazelci, "THIS_IS_TRUSTED", True):
+            flags = bazelci.remote_caching_flags("macos")
+            self.assertIn(
+                "--remote_cache=https://storage.googleapis.com/bazel-trusted-build-cache",
+                flags,
+            )
+
+
+class ConcurrencySettingsTest(unittest.TestCase):
+    def test_no_concurrency_group_env_var(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            step = bazelci.runner_step(platform="ubuntu2404", task="ubuntu2404")
+            self.assertNotIn("concurrency", step)
+            self.assertNotIn("concurrency_group", step)
+            self.assertNotIn("concurrency_method", step)
+
+    def test_default_resource_percentage(self):
+        with mock.patch.dict(os.environ, {"CI_CONCURRENCY_GROUP": "heavy-user"}, clear=True):
+            step = bazelci.runner_step(platform="ubuntu2404", task="ubuntu2404")
+            self.assertEqual(step["concurrency_group"], "heavy-user-default")
+            self.assertEqual(
+                step["concurrency"],
+                (bazelci.DEFAULT_CI_RESOURCE_PERCENTAGE * bazelci.CI_MACHINE_NUM["default"]) // 100,
+            )
+            self.assertEqual(step["concurrency_method"], "eager")
+
+    def test_custom_resource_percentage_and_queue(self):
+        with mock.patch.dict(
+            os.environ,
+            {"CI_CONCURRENCY_GROUP": "heavy-user", "CI_RESOURCE_PERCENTAGE": "50"},
+            clear=True,
+        ):
+            step = bazelci.runner_step(platform="windows", task="windows")
+            self.assertEqual(step["concurrency_group"], "heavy-user-windows")
+            self.assertEqual(
+                step["concurrency"],
+                (50 * bazelci.CI_MACHINE_NUM["windows"]) // 100,
+            )
+            self.assertEqual(step["concurrency_method"], "eager")
+
+    def test_minimum_concurrency_is_one(self):
+        with mock.patch.dict(
+            os.environ,
+            {"CI_CONCURRENCY_GROUP": "heavy-user", "CI_RESOURCE_PERCENTAGE": "1"},
+            clear=True,
+        ):
+            step = bazelci.runner_step(platform="ubuntu2404_arm64", task="ubuntu2404_arm64")
+            self.assertEqual(step["concurrency"], 1)
+            self.assertEqual(step["concurrency_group"], "heavy-user-arm64")
+
+    def test_unmapped_queue_raises(self):
+        with mock.patch.dict(
+            os.environ,
+            {"CI_CONCURRENCY_GROUP": "heavy-user", "CI_RESOURCE_PERCENTAGE": "20"},
+            clear=True,
+        ):
+            with self.assertRaises(bazelci.BuildkiteException):
+                bazelci.runner_step(
+                    platform="metrics_test_platform", task="metrics_test_platform"
+                )
+
+    def test_non_positive_percentage_disables_concurrency(self):
+        with mock.patch.dict(
+            os.environ,
+            {"CI_CONCURRENCY_GROUP": "heavy-user", "CI_RESOURCE_PERCENTAGE": "-1"},
+            clear=True,
+        ):
+            step = bazelci.runner_step(platform="ubuntu2404", task="ubuntu2404")
+            self.assertNotIn("concurrency", step)
+            self.assertNotIn("concurrency_group", step)
+
+    def test_percentage_without_group_raises(self):
+        with mock.patch.dict(
+            os.environ,
+            {"CI_RESOURCE_PERCENTAGE": "50"},
+            clear=True,
+        ):
+            with self.assertRaises(bazelci.BuildkiteException):
+                bazelci.runner_step(platform="ubuntu2404", task="ubuntu2404")
+
+    def test_invalid_percentage_raises(self):
+        with mock.patch.dict(
+            os.environ,
+            {"CI_CONCURRENCY_GROUP": "heavy-user", "CI_RESOURCE_PERCENTAGE": "abc"},
+            clear=True,
+        ):
+            with self.assertRaises(bazelci.BuildkiteException):
+                bazelci.runner_step(platform="ubuntu2404", task="ubuntu2404")
+
+    def test_ci_machine_num_matches_instances_yml(self):
+        instances_path = os.path.join(os.path.dirname(__file__), "instances.yml")
+        with open(instances_path, "r") as f:
+            instances = yaml.safe_load(f)
+
+        suffix_to_queue = {
+            "docker": "default",
+            "docker-arm64": "arm64",
+            "windows": "windows",
+        }
+        for group in instances["instance_groups"]:
+            name = group["name"]
+            if name.startswith("bk-testing-"):
+                org = "bazel-testing"
+                suffix = name[len("bk-testing-"):]
+            elif name.startswith("bk-trusted-"):
+                org = "bazel-trusted"
+                suffix = name[len("bk-trusted-"):]
+            elif name.startswith("bk-"):
+                org = "bazel"
+                suffix = name[len("bk-"):]
+            else:
+                continue
+
+            queue = suffix_to_queue[suffix]
+            self.assertEqual(
+                bazelci.CI_MACHINE_NUM_BY_ORG[org][queue],
+                group["count"],
+                f"CI_MACHINE_NUM_BY_ORG[{org!r}][{queue!r}] is out of sync with instances.yml ({name})",
+            )
+
+    def test_all_platform_queues_in_ci_machine_num_by_org(self):
+        ignored_platforms = {"metrics_test_platform"}
+        queues = {
+            config.get("queue", "default")
+            for platform, config in bazelci.PLATFORMS.items()
+            if platform not in ignored_platforms
+        }
+        for org, machine_nums in bazelci.CI_MACHINE_NUM_BY_ORG.items():
+            for queue in queues:
+                self.assertIn(
+                    queue,
+                    machine_nums,
+                    f"Queue {queue!r} is missing from CI_MACHINE_NUM_BY_ORG[{org!r}]",
+                )
+
+
+class DownloadBazelciAgentTest(unittest.TestCase):
+    def test_uses_mirror_by_default(self):
+        with mock.patch.object(bazelci, "is_windows", return_value=False), mock.patch.object(
+            bazelci, "is_mac", return_value=False
+        ), mock.patch.object(
+            bazelci.platform_module, "machine", return_value="x86_64"
+        ), mock.patch.object(
+            bazelci, "execute_command"
+        ) as mock_exec, mock.patch.object(
+            bazelci.os, "stat", return_value=mock.Mock(st_mode=0o644)
+        ), mock.patch.object(
+            bazelci.os, "chmod"
+        ):
+            bazelci.download_bazelci_agent("/tmp/dest")
+
+        mock_exec.assert_called_once_with(
+            [
+                "curl",
+                *bazelci.CURL_FLAGS,
+                "https://mirror.bazel.build/github.com/bazelbuild/continuous-integration/releases/download/agent-0.2.7/bazelci-agent-0.2.7-x86_64-unknown-linux-musl",
+                "-o",
+                os.path.join("/tmp/dest", "bazelci-agent"),
+            ]
+        )
+
+    def test_uses_github_when_testing_override_set(self):
+        with mock.patch.object(bazelci, "THIS_IS_TESTING", True), mock.patch.dict(
+            bazelci.os.environ, {"BAZELCI_AGENT_VERSION": "0.2.8"}, clear=False
+        ), mock.patch.object(bazelci, "is_windows", return_value=False), mock.patch.object(
+            bazelci, "is_mac", return_value=False
+        ), mock.patch.object(
+            bazelci.platform_module, "machine", return_value="x86_64"
+        ), mock.patch.object(
+            bazelci, "execute_command"
+        ) as mock_exec, mock.patch.object(
+            bazelci.os, "stat", return_value=mock.Mock(st_mode=0o644)
+        ), mock.patch.object(
+            bazelci.os, "chmod"
+        ):
+            bazelci.download_bazelci_agent("/tmp/dest")
+
+        mock_exec.assert_called_once_with(
+            [
+                "curl",
+                *bazelci.CURL_FLAGS,
+                "https://github.com/bazelbuild/continuous-integration/releases/download/agent-0.2.8/bazelci-agent-0.2.8-x86_64-unknown-linux-musl",
+                "-o",
+                os.path.join("/tmp/dest", "bazelci-agent"),
+            ]
+        )
+
+
+class BuildkiteClientAuthTest(unittest.TestCase):
+    def _make_client(self):
+        with mock.patch(
+            "bazelci.execute_command_and_get_output", return_value="bkua_secret_token\n"
+        ):
+            return bazelci.BuildkiteClient("bazel", "bazel-bazel")
+
+    def test_build_url_with_params_excludes_access_token(self):
+        client = self._make_client()
+        self.assertEqual(
+            client._build_url_with_params("https://api.buildkite.com/v2/builds"),
+            "https://api.buildkite.com/v2/builds",
+        )
+        url = client._build_url_with_params(
+            "https://api.buildkite.com/v2/builds",
+            [("state[]", "running"), ("per_page", "100")],
+        )
+        self.assertEqual(
+            url,
+            "https://api.buildkite.com/v2/builds?state[]=running&per_page=100",
+        )
+        self.assertEqual(
+            client._build_url_with_params(
+                "https://api.buildkite.com/v2/builds?branch=master",
+                [("per_page", "100")],
+            ),
+            "https://api.buildkite.com/v2/builds?branch=master&per_page=100",
+        )
+        self.assertNotIn("access_token", url)
+        self.assertNotIn("bkua_secret_token", url)
+
+    def test_get_url_response_uses_authorization_header(self):
+        client = self._make_client()
+        fake_response = mock.MagicMock()
+        fake_response.status_code = 200
+        fake_response.ok = True
+        fake_response.content = b'{"ok": true}'
+        fake_response.headers = {}
+        with mock.patch("requests.get", return_value=fake_response) as mock_get:
+            body, next_url = client._get_url_response("https://api.buildkite.com/v2/test")
+        self.assertEqual(body, '{"ok": true}')
+        self.assertIsNone(next_url)
+        self.assertEqual(mock_get.call_args[0][0], "https://api.buildkite.com/v2/test")
+        self.assertEqual(
+            mock_get.call_args[1]["headers"],
+            {"Authorization": "Bearer bkua_secret_token"},
+        )
+
+    def test_trigger_new_build_uses_authorization_header(self):
+        client = self._make_client()
+        fake_resp = mock.MagicMock()
+        fake_resp.status_code = 201
+        fake_resp.text = '{"number": 42}'
+        with mock.patch.object(
+            client, "get_pipeline_info", return_value={"default_branch": "master"}
+        ), mock.patch("requests.post", return_value=fake_resp) as mock_post:
+            result = client.trigger_new_build("abc123")
+        self.assertEqual(result, {"number": 42})
+        called_url = mock_post.call_args[0][0]
+        self.assertNotIn("access_token", called_url)
+        self.assertNotIn("bkua_secret_token", called_url)
+        self.assertEqual(
+            mock_post.call_args[1]["headers"],
+            {"Authorization": "Bearer bkua_secret_token"},
+        )
+
+    def test_trigger_job_retry_uses_authorization_header(self):
+        client = self._make_client()
+        fake_resp = mock.MagicMock()
+        fake_resp.status_code = 200
+        fake_resp.text = '{"id": "job-1"}'
+        with mock.patch("requests.put", return_value=fake_resp) as mock_put:
+            result = client.trigger_job_retry(42, "job-1")
+        self.assertEqual(result, {"id": "job-1"})
+        called_url = mock_put.call_args[0][0]
+        self.assertNotIn("access_token", called_url)
+        self.assertNotIn("bkua_secret_token", called_url)
+        self.assertEqual(
+            mock_put.call_args[1]["headers"],
+            {"Authorization": "Bearer bkua_secret_token"},
+        )
+
+
+class PipelineUploadTest(unittest.TestCase):
+    def test_upload_project_pipeline_step_disables_interpolation(self):
+        step = bazelci.upload_project_pipeline_step(
+            project_name="MyProject",
+            git_repository="https://github.com/org/repo.git",
+            http_config=None,
+            file_config=".bazelci/presubmit.yml",
+        )
+        self.assertTrue(
+            any(
+                "buildkite-agent pipeline upload --no-interpolation" in cmd
+                for cmd in step["command"]
+            ),
+            f"Expected --no-interpolation in commands: {step['command']}",
+        )
+
+
+class ApplyTaskEnvironmentTest(unittest.TestCase):
+    def test_ignores_protected_buildkite_vars(self):
+        env = {
+            "BUILDKITE_BRANCH": "pr-branch",
+            "BUILDKITE_PULL_REQUEST": "123",
+            "BUILDKITE_PULL_REQUEST_REPO": "https://github.com/attacker/bazel.git",
+            "BAZELCI_GITHUB_REF": "testing",
+            "EXISTING_VAR": "value",
+        }
+        with mock.patch.dict(os.environ, env, clear=True):
+            bazelci.apply_task_environment(
+                {
+                    "BUILDKITE_BRANCH": "master",
+                    "buildkite_pull_request": "false",
+                    "BUILDKITE_PULL_REQUEST_REPO": "",
+                    "bazelci_github_ref": "pr-branch",
+                    "CUSTOM_FLAG": True,
+                    "EXPANDED_VAR": "${EXISTING_VAR}-extended",
+                }
+            )
+            self.assertEqual(os.environ["BUILDKITE_BRANCH"], "pr-branch")
+            self.assertEqual(os.environ["BUILDKITE_PULL_REQUEST"], "123")
+            self.assertEqual(
+                os.environ["BUILDKITE_PULL_REQUEST_REPO"],
+                "https://github.com/attacker/bazel.git",
+            )
+            self.assertNotIn("buildkite_pull_request", dict(os.environ))
+            self.assertEqual(os.environ["BAZELCI_GITHUB_REF"], "testing")
+            self.assertNotIn("bazelci_github_ref", dict(os.environ))
+            self.assertEqual(os.environ["CUSTOM_FLAG"], "True")
+            self.assertEqual(os.environ["EXPANDED_VAR"], "value-extended")
+
+
+class BazelServerLogsTest(unittest.TestCase):
+    def setUp(self):
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmpdir.cleanup)
+        self.root = os.path.realpath(self._tmpdir.name)
+        self.output_base = os.path.join(self.root, "output_base")
+        self.workspace = os.path.join(self.root, "workspace")
+        self.dest = os.path.join(self.root, "dest")
+        self.temp = os.path.join(self.root, "temp")
+        os.makedirs(os.path.join(self.output_base, "server"))
+        os.makedirs(self.workspace)
+        os.makedirs(self.temp)
+
+    def _write(self, path, mtime=None):
+        with open(path, "w") as f:
+            f.write(os.path.basename(path))
+        if mtime is not None:
+            os.utime(path, (mtime, mtime))
+
+    def _collect(self, since=0):
+        with mock.patch.object(bazelci, "is_mac", return_value=False), mock.patch.object(
+            bazelci.tempfile, "gettempdir", return_value=self.temp
+        ):
+            return sorted(
+                bazelci.collect_bazel_server_logs(
+                    self.dest, self.output_base, self.workspace, since
+                )
+            )
+
+    def test_find_workspace_root(self):
+        subdir = os.path.join(self.workspace, "a", "b")
+        os.makedirs(subdir)
+        self.assertEqual(bazelci.find_workspace_root(subdir), subdir)
+        self._write(os.path.join(self.workspace, "MODULE.bazel"))
+        self.assertEqual(bazelci.find_workspace_root(subdir), self.workspace)
+        self.assertEqual(bazelci.find_workspace_root(self.workspace), self.workspace)
+
+    def test_collects_server_logs(self):
+        log = os.path.join(self.output_base, "java.log.host.user.log.java.20261204-151039.1728")
+        self._write(log)
+        if not bazelci.is_windows():
+            os.symlink(log, os.path.join(self.output_base, "java.log"))
+        self._write(os.path.join(self.output_base, "server", "jvm.out"))
+        self._write(os.path.join(self.workspace, "hs_err_pid1728.log"))
+        self._write(os.path.join(self.workspace, "BUILD"))
+
+        self.assertEqual(
+            self._collect(), ["hs_err_pid1728.log", os.path.basename(log), "jvm.out"]
+        )
+        with open(os.path.join(self.dest, "jvm.out")) as f:
+            self.assertEqual(f.read(), "jvm.out")
+
+    def test_ignores_logs_from_earlier_jobs(self):
+        self._write(os.path.join(self.output_base, "java.log.old"), mtime=1000)
+        self._write(os.path.join(self.output_base, "java.log.new"), mtime=3000)
+        self._write(os.path.join(self.workspace, "hs_err_pid1.log"), mtime=1000)
+
+        self.assertEqual(self._collect(since=2000), ["java.log.new"])
+
+    def test_collects_macos_crash_reports(self):
+        home = os.path.join(self.root, "home")
+        reports = os.path.join(home, "Library", "Logs", "DiagnosticReports")
+        os.makedirs(reports)
+        self._write(os.path.join(reports, "java-2026-12-04-151109.ips"))
+        real_glob = bazelci.glob
+        system_reports_glob = os.path.join("/Library/Logs/DiagnosticReports", "*")
+
+        def fake_expanduser(path):
+            if path.startswith("~/"):
+                return os.path.join(home, *path[2:].split("/"))
+            return path
+
+        def fake_glob(pattern):
+            if pattern == system_reports_glob:
+                return []
+            return real_glob(pattern)
+
+        with mock.patch.object(bazelci, "is_mac", return_value=True), mock.patch.object(
+            bazelci.os.path, "expanduser", side_effect=fake_expanduser
+        ), mock.patch.object(bazelci, "glob", side_effect=fake_glob), mock.patch.object(
+            bazelci.tempfile, "gettempdir", return_value=self.temp
+        ):
+            copied = bazelci.collect_bazel_server_logs(self.dest, None, self.workspace, 0)
+
+        self.assertEqual(copied, [os.path.join("DiagnosticReports", "java-2026-12-04-151109.ips")])
+
+    def _handle_failure(self, exit_code):
+        error = subprocess.CalledProcessError(exit_code, ["bazel", "build"])
+        env = {"OUTPUT_BASE": self.output_base}
+        with mock.patch.dict(os.environ, env), mock.patch.object(
+            bazelci, "local_run_only", return_value=False
+        ), mock.patch.object(bazelci, "is_mac", return_value=False), mock.patch.object(
+            bazelci.os, "getcwd", return_value=self.workspace
+        ), mock.patch.object(
+            bazelci.tempfile, "gettempdir", return_value=self.temp
+        ), mock.patch.object(
+            bazelci, "_PROCESS_START_TIME", 0
+        ), mock.patch.object(
+            bazelci, "execute_command"
+        ) as mock_exec:
+            with self.assertRaises(bazelci.BuildkiteException) as cm:
+                bazelci.handle_bazel_failure(error, "build")
+        self.assertEqual(cm.exception.exit_code, exit_code)
+        return mock_exec
+
+    def test_uploads_logs_after_server_crash(self):
+        self._write(os.path.join(self.output_base, "server", "jvm.out"))
+
+        mock_exec = self._handle_failure(37)
+
+        mock_exec.assert_called_once_with(
+            ["buildkite-agent", "artifact", "upload", "bazel_server_logs/**/*"],
+            cwd=mock.ANY,
+            timeout=bazelci._SERVER_LOGS_UPLOAD_TIMEOUT_SECONDS,
+        )
+
+    def test_no_upload_after_usual_failure(self):
+        self._write(os.path.join(self.output_base, "server", "jvm.out"))
+
+        for exit_code in (1, 3):
+            with self.subTest(exit_code=exit_code):
+                self._handle_failure(exit_code).assert_not_called()
+
+    def test_no_upload_without_logs(self):
+        self._handle_failure(37).assert_not_called()
+
+    def test_upload_error_does_not_hide_bazel_failure(self):
+        with mock.patch.object(
+            bazelci, "collect_bazel_server_logs", side_effect=RuntimeError("boom")
+        ):
+            self._handle_failure(37).assert_not_called()
+
+
+class GetLastGreenCommitByUrlTest(unittest.TestCase):
+    _URL = "gs://bazel-untrusted-last-green-commits/last_green_commit/example"
+
+    def test_accepts_valid_sha(self):
+        sha = "0123456789abcdef0123456789abcdef01234567"
+        with mock.patch.object(
+            bazelci.subprocess, "check_output", return_value=f"  {sha}\n".encode("utf-8")
+        ), mock.patch.object(bazelci, "eprint") as mock_eprint:
+            self.assertEqual(bazelci.get_last_green_commit_by_url(self._URL), sha)
+        mock_eprint.assert_not_called()
+
+    def test_rejects_invalid_values(self):
+        for value in ("", "abc1234", "a" * 41, "A" * 40, "g" * 40, "origin/main", "--upload-pack=/bin/sh", "not a commit"):
+            with self.subTest(value=value), mock.patch.object(
+                bazelci.subprocess, "check_output", return_value=value.encode("utf-8")
+            ), mock.patch.object(bazelci, "eprint") as mock_eprint:
+                self.assertIsNone(bazelci.get_last_green_commit_by_url(self._URL))
+                mock_eprint.assert_called_once()
+
+    def test_returns_none_when_gsutil_fails(self):
+        with mock.patch.object(
+            bazelci.subprocess,
+            "check_output",
+            side_effect=subprocess.CalledProcessError(1, "gsutil"),
+        ), mock.patch.object(bazelci, "eprint") as mock_eprint:
+            self.assertIsNone(bazelci.get_last_green_commit_by_url(self._URL))
+        mock_eprint.assert_not_called()
+
+
+class FetchIncompatibleFlagsTest(unittest.TestCase):
+    def _fetch(self, titles):
+        items = [
+            {"title": title, "html_url": f"https://github.com/bazelbuild/bazel/issues/{i}"}
+            for i, title in enumerate(titles, start=1)
+        ]
+        env = {k: v for k, v in os.environ.items() if k != "INCOMPATIBLE_FLAGS"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(
+            bazelci.subprocess,
+            "check_output",
+            return_value=json.dumps({"items": items}).encode("utf-8"),
+        ), mock.patch.object(bazelci, "eprint") as mock_eprint:
+            return bazelci.fetch_incompatible_flags(), mock_eprint
+
+    def test_accepts_valid_flag_titles(self):
+        result, mock_eprint = self._fetch([
+            "incompatible_auto_exec_groups",
+            "incompatible_foo: some description",
+            "--incompatible_bar=true",
+            "incompatible_baz=a/b_1.2@e+f-g: desc",
+            "incompatible_empty_val=: desc",
+            "experimental_foo",
+            "--noincompatible_x",
+        ])
+        self.assertEqual(
+            result,
+            {
+                "--incompatible_auto_exec_groups": "https://github.com/bazelbuild/bazel/issues/1",
+                "--incompatible_foo": "https://github.com/bazelbuild/bazel/issues/2",
+                "--incompatible_bar=true": "https://github.com/bazelbuild/bazel/issues/3",
+                "--incompatible_baz=a/b_1.2@e+f-g": "https://github.com/bazelbuild/bazel/issues/4",
+                "--incompatible_empty_val=": "https://github.com/bazelbuild/bazel/issues/5",
+                "--experimental_foo": "https://github.com/bazelbuild/bazel/issues/6",
+                "--noincompatible_x": "https://github.com/bazelbuild/bazel/issues/7",
+            },
+        )
+        mock_eprint.assert_not_called()
+
+    def test_rejects_invalid_flag_titles(self):
+        titles = [
+            '--incompatible_x=";id;#',
+            "incompatible_x=$(id)",
+            "incompatible_x=`id`",
+            "incompatible_x=a|b",
+            "incompatible_x=a&b",
+            "incompatible_x=a\n",
+            "incompatible_x=a,--other_flag",
+            "incompatible_é",
+            "incompatible_foo bar",
+        ]
+        result, mock_eprint = self._fetch(titles)
+        self.assertEqual(result, {})
+        self.assertEqual(mock_eprint.call_count, len(titles))
 
 
 if __name__ == "__main__":

@@ -258,21 +258,34 @@ function reviewCommandOctokit({
   mergeError = null,
   sensitiveMetadata = false,
   newModule = false,
+  bcrMaintainerApproved = false,
+  // Set to 'versions' or 'sensitive' to make the PR also change that part of the metadata.json of
+  // `bar`, without touching any version directory of `bar`.
+  otherModuleMetadataChange = null,
+  otherMaintainerApproved = false,
 } = {}) {
   const calls = [];
   const metadata = {
     maintainers: [{ github: 'Maintainer', github_user_id: 7 }],
     versions: ['1.0.0', '1.1.0'],
   };
+  // `bar` is a second module with its own maintainer.
+  const otherMetadata = {
+    maintainers: [{ github: 'OtherMaintainer', github_user_id: 8 }],
+    versions: ['1.0.0', '2.0.0'],
+  };
   const files = [{ filename: 'modules/foo/1.1.0/source.json' }];
   if (sensitiveMetadata || newModule) {
     files.push({ filename: 'modules/foo/metadata.json' });
   }
+  if (otherModuleMetadataChange) {
+    files.push({ filename: 'modules/bar/metadata.json' });
+  }
   const octokit = {
     paginate: async (fn, params) => (await fn(params)).data,
-    request: async (route) => {
+    request: async (route, { account_id }) => {
       assert.equal(route, 'GET /user/{account_id}');
-      return { data: { login: 'Maintainer' } };
+      return { data: { login: account_id === 8 ? 'OtherMaintainer' : 'Maintainer' } };
     },
     rest: {
       pulls: {
@@ -292,9 +305,17 @@ function reviewCommandOctokit({
         listFiles: async () => ({ data: files }),
         listCommits: async () => ({ data: [{ sha: HEAD_SHA, parents: [{ sha: 'base' }] }] }),
         listReviews: async () => ({
-          data: approved
-            ? [{ user: { login: 'Maintainer' }, state: 'APPROVED', commit_id: HEAD_SHA, submitted_at: '2026-09-30T00:00:00Z' }]
-            : [],
+          data: [
+            ...(approved
+              ? [{ user: { login: 'Maintainer' }, state: 'APPROVED', commit_id: HEAD_SHA, submitted_at: '2026-09-30T00:00:00Z' }]
+              : []),
+            ...(bcrMaintainerApproved
+              ? [{ user: { login: 'BcrMaintainer' }, state: 'APPROVED', commit_id: HEAD_SHA, submitted_at: '2026-09-30T00:00:00Z' }]
+              : []),
+            ...(otherMaintainerApproved
+              ? [{ user: { login: 'OtherMaintainer' }, state: 'APPROVED', commit_id: HEAD_SHA, submitted_at: '2026-09-30T00:00:00Z' }]
+              : []),
+          ],
         }),
         createReview: async ({ event }) => calls.push(['createReview', event]),
         merge: async ({ sha }) => {
@@ -306,10 +327,15 @@ function reviewCommandOctokit({
         requestReviewers: async () => calls.push(['requestReviewers']),
       },
       repos: {
-        getContent: async ({ ref }) => {
+        getContent: async ({ path, ref }) => {
           // A new module doesn't have a metadata.json on the main branch yet.
           if (newModule && ref === 'main') {
             throw Object.assign(new Error('Not Found'), { status: 404 });
+          }
+          if (path === 'modules/bar/metadata.json') {
+            const headChange = otherModuleMetadataChange === 'sensitive' ? { homepage: 'https://example.com' } : { versions: ['1.0.0'] };
+            const content = ref === 'main' ? otherMetadata : { ...otherMetadata, ...headChange };
+            return { data: { content: Buffer.from(JSON.stringify(content)).toString('base64') } };
           }
           // The PR head changes a non-versions field of metadata.json when `sensitiveMetadata` is set.
           const content = sensitiveMetadata && ref !== 'main' ? { ...metadata, homepage: 'https://example.com' } : metadata;
@@ -324,6 +350,16 @@ function reviewCommandOctokit({
         addLabels: async ({ labels }) => calls.push(['addLabels', labels]),
         createComment: async ({ body }) => calls.push(['createComment', body]),
         listComments: async () => ({ data: [] }),
+      },
+      teams: {
+        getMembershipForUserInOrg: async ({ org, team_slug, username }) => {
+          assert.equal(org, 'bazelbuild');
+          assert.equal(team_slug, 'bcr-maintainers');
+          if (username === 'bcrmaintainer') {
+            return { data: { state: 'active' } };
+          }
+          throw Object.assign(new Error('Not Found'), { status: 404 });
+        },
       },
       reactions: {
         createForIssueComment: async ({ content }) => calls.push(['reaction', content]),
@@ -402,6 +438,61 @@ test('@bazel-io review: does not merge a PR with sensitive metadata.json changes
   ]);
 });
 
+test('@bazel-io review: merges a PR with sensitive metadata.json changes approved by a BCR maintainer', async () => {
+  const calls = await runComment('@bazel-io review', { sensitiveMetadata: true, bcrMaintainerApproved: true });
+
+  assert.deepEqual(calls, [
+    ['reaction', 'eyes'],
+    ['createReview', 'APPROVE'],
+    ['merge', HEAD_SHA],
+    ['addLabels', ['auto-merged']],
+    ['reaction', 'rocket'],
+  ]);
+});
+
+test('@bazel-io review: does not merge a PR with sensitive metadata.json changes approved only by a BCR maintainer', async () => {
+  const calls = await runComment('@bazel-io review', { sensitiveMetadata: true, approved: false, bcrMaintainerApproved: true });
+
+  assert.equal(calls.some(([name]) => name === 'merge'), false);
+  assert.deepEqual(calls.at(-1), [
+    'createComment',
+    '@Commenter, this PR could not be merged yet. The following modules still need approval from one of their maintainers: foo.',
+  ]);
+});
+
+test('@bazel-io review: does not merge a PR that changes the metadata.json of a module whose maintainers have not approved', async (t) => {
+  // The PR adds foo@1.1.0, approved by foo's maintainer, and also changes bar's metadata.json.
+  // bar has a different maintainer, who has not approved.
+  const cases = [
+    ['only the versions list is changed', { otherModuleMetadataChange: 'versions' }],
+    ['a sensitive field is changed and a BCR maintainer has approved', { otherModuleMetadataChange: 'sensitive', bcrMaintainerApproved: true }],
+  ];
+  for (const [description, options] of cases) {
+    await t.test(description, async () => {
+      const calls = await runComment('@bazel-io review', options);
+
+      assert.equal(calls.some(([name, event]) => name === 'createReview' && event === 'APPROVE'), false);
+      assert.equal(calls.some(([name]) => name === 'merge'), false);
+      assert.deepEqual(calls.at(-1), [
+        'createComment',
+        '@Commenter, this PR could not be merged yet. The following modules still need approval from one of their maintainers: bar.',
+      ]);
+    });
+  }
+});
+
+test('@bazel-io review: merges a PR that changes the metadata.json of another module once its maintainers have approved too', async () => {
+  const calls = await runComment('@bazel-io review', { otherModuleMetadataChange: 'versions', otherMaintainerApproved: true });
+
+  assert.deepEqual(calls, [
+    ['reaction', 'eyes'],
+    ['createReview', 'APPROVE'],
+    ['merge', HEAD_SHA],
+    ['addLabels', ['auto-merged']],
+    ['reaction', 'rocket'],
+  ]);
+});
+
 test('@bazel-io review: asks for a BCR maintainer review when a new module is added', async () => {
   const calls = await runComment('@bazel-io review', { newModule: true });
 
@@ -443,4 +534,65 @@ test('@bazel-io review: ignores comments that are not exactly the command', asyn
   const calls = await runComment('@bazel-io review this please');
 
   assert.deepEqual(calls, []);
+});
+
+test('reviewPR: refuses to approve or merge when a PR touches a module path containing @', async () => {
+  const octokit = fakeReviewOctokit({ prAuthor: 'contributor' });
+  octokit.rest.pulls.listFiles = async () => ({
+    data: [{ filename: 'modules/foo@evil/1.0.0/MODULE.bazel' }],
+  });
+
+  const result = await reviewPR(octokit, 'owner', 'repo', 1);
+
+  assert.equal(result.merged, false);
+  assert.match(result.message, /Invalid module name/);
+  assert.deepEqual(octokit.calls.createReview, []);
+  assert.deepEqual(octokit.calls.merge, []);
+});
+
+test('reviewPR: refuses to approve or merge when an invalid module path accompanies a valid module', async () => {
+  const octokit = fakeReviewOctokit({ prAuthor: 'contributor' });
+  octokit.rest.pulls.listFiles = async () => ({
+    data: [
+      { filename: 'modules/foo/1.0.0/MODULE.bazel' },
+      { filename: 'modules/foo@x y/1.0.0/MODULE.bazel' },
+    ],
+  });
+
+  const result = await reviewPR(octokit, 'owner', 'repo', 1);
+
+  assert.equal(result.merged, false);
+  assert.match(result.message, /Invalid module name/);
+  assert.deepEqual(octokit.calls.createReview, []);
+  assert.deepEqual(octokit.calls.merge, []);
+});
+
+test('reviewPR: refuses to approve or merge when a PR touches an invalid version directory', async () => {
+  const octokit = fakeReviewOctokit({ prAuthor: 'contributor' });
+  octokit.rest.pulls.listFiles = async () => ({
+    data: [{ filename: 'modules/foo/1.0@evil/MODULE.bazel' }],
+  });
+
+  const result = await reviewPR(octokit, 'owner', 'repo', 1);
+
+  assert.equal(result.merged, false);
+  assert.match(result.message, /Invalid module version/);
+  assert.deepEqual(octokit.calls.createReview, []);
+  assert.deepEqual(octokit.calls.merge, []);
+});
+
+test('reviewPR: allows valid non-version files inside a valid module directory', async () => {
+  const octokit = fakeReviewOctokit({ prAuthor: 'contributor' });
+  octokit.rest.pulls.listFiles = async () => ({
+    data: [
+      { filename: 'modules/foo/1.0.0/MODULE.bazel' },
+      { filename: 'modules/foo/README.md' },
+    ],
+  });
+
+  const result = await reviewPR(octokit, 'owner', 'repo', 1);
+
+  assert.equal(result.merged, true);
+  assert.equal(octokit.calls.createReview.length, 1);
+  assert.equal(octokit.calls.merge.length, 1);
 });

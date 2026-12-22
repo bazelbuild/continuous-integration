@@ -2,6 +2,13 @@
 priority: 100
 steps:
   - command: |-
+      buildkite-agent annotate --style info --context skip-prod "Not on ${BUILDKITE_PIPELINE_DEFAULT_BRANCH}: production steps skipped."
+    label: ":information_source: Production steps skipped"
+    if: build.branch != pipeline.default_branch
+    agents:
+      - "queue=default"
+
+  - command: |-
       cd buildkite
       ./create_images.py "${BAZEL_TEST_VM_NAMES}"
     label: ":pipeline:"
@@ -14,7 +21,7 @@ steps:
             - "ANDROID_HOME"
             - "ANDROID_NDK_HOME"
             - "BUILDKITE_ARTIFACT_UPLOAD_DESTINATION"
-          image: "gcr.io/bazel-public/ubuntu2204@sha256:a8fc286aaca55230a3c2dddd3a5311770e6f609fa31f53447866c3b3bfb74398"
+          image: "gcr.io/bazel-public/ubuntu2204@sha256:fb2ce7e6b5f2f91189ba0a8ad4ab6ef0dae06fdbfb5c68c12a1f9158b52990d9"
           network: "host"
           privileged: true
           propagate-environment: true
@@ -43,7 +50,7 @@ steps:
             - "ANDROID_HOME"
             - "ANDROID_NDK_HOME"
             - "BUILDKITE_ARTIFACT_UPLOAD_DESTINATION"
-          image: "gcr.io/bazel-public/ubuntu2204@sha256:a8fc286aaca55230a3c2dddd3a5311770e6f609fa31f53447866c3b3bfb74398"
+          image: "gcr.io/bazel-public/ubuntu2204@sha256:fb2ce7e6b5f2f91189ba0a8ad4ab6ef0dae06fdbfb5c68c12a1f9158b52990d9"
           network: "host"
           privileged: true
           propagate-environment: true
@@ -74,7 +81,7 @@ steps:
             - "ANDROID_NDK_HOME"
             - "BAZEL_TEST_VM_NAMES=${BAZEL_TEST_VM_NAMES}"
             - "BUILDKITE_ARTIFACT_UPLOAD_DESTINATION"
-          image: "gcr.io/bazel-public/ubuntu2204@sha256:a8fc286aaca55230a3c2dddd3a5311770e6f609fa31f53447866c3b3bfb74398"
+          image: "gcr.io/bazel-public/ubuntu2204@sha256:fb2ce7e6b5f2f91189ba0a8ad4ab6ef0dae06fdbfb5c68c12a1f9158b52990d9"
           network: "host"
           privileged: true
           propagate-environment: true
@@ -90,15 +97,13 @@ steps:
 
   - wait
 
-  - block: ":white_check_mark: Confirm you have tested the new VM image in the bazel-testing org"
-
-  - wait
-
   - block: ":rocket: Promote the VM image to Prod"
+    if: build.branch == pipeline.default_branch && build.env("BAZEL_REFRESH_VM_IMAGE") != "1"
 
   - command: |-
       cd buildkite
       ./promote_images.py "${BAZEL_VM_NAMES}"
+    if: build.branch == pipeline.default_branch
     label: ":pipeline:"
     agents:
       - "queue=default"
@@ -109,7 +114,7 @@ steps:
             - "ANDROID_HOME"
             - "ANDROID_NDK_HOME"
             - "BUILDKITE_ARTIFACT_UPLOAD_DESTINATION"
-          image: "gcr.io/bazel-public/ubuntu2204@sha256:a8fc286aaca55230a3c2dddd3a5311770e6f609fa31f53447866c3b3bfb74398"
+          image: "gcr.io/bazel-public/ubuntu2204@sha256:fb2ce7e6b5f2f91189ba0a8ad4ab6ef0dae06fdbfb5c68c12a1f9158b52990d9"
           network: "host"
           privileged: true
           propagate-environment: true
@@ -128,6 +133,7 @@ steps:
   - command: |-
       cd buildkite
       ./create_instances.py "${BAZEL_PROD_INSTANCE_GROUPS}"
+    if: build.branch == pipeline.default_branch
     label: ":pipeline:"
     agents:
       - "queue=default"
@@ -138,7 +144,7 @@ steps:
             - "ANDROID_HOME"
             - "ANDROID_NDK_HOME"
             - "BUILDKITE_ARTIFACT_UPLOAD_DESTINATION"
-          image: "gcr.io/bazel-public/ubuntu2204@sha256:a8fc286aaca55230a3c2dddd3a5311770e6f609fa31f53447866c3b3bfb74398"
+          image: "gcr.io/bazel-public/ubuntu2204@sha256:fb2ce7e6b5f2f91189ba0a8ad4ab6ef0dae06fdbfb5c68c12a1f9158b52990d9"
           network: "host"
           privileged: true
           propagate-environment: true
@@ -157,6 +163,7 @@ steps:
   - command: |-
       cd buildkite
       ./trigger_testing_presubmits.py --org=bazel google-bazel-presubmit bazel-bazel-github-presubmit
+    if: build.branch == pipeline.default_branch
     label: ":test_tube: Run Bazel presubmits in bazel (prod)"
     timeout_in_minutes: 60
     agents:
@@ -169,7 +176,7 @@ steps:
             - "ANDROID_NDK_HOME"
             - "BAZEL_TEST_VM_NAMES=${BAZEL_TEST_VM_NAMES}"
             - "BUILDKITE_ARTIFACT_UPLOAD_DESTINATION"
-          image: "gcr.io/bazel-public/ubuntu2204@sha256:a8fc286aaca55230a3c2dddd3a5311770e6f609fa31f53447866c3b3bfb74398"
+          image: "gcr.io/bazel-public/ubuntu2204@sha256:fb2ce7e6b5f2f91189ba0a8ad4ab6ef0dae06fdbfb5c68c12a1f9158b52990d9"
           network: "host"
           privileged: true
           propagate-environment: true

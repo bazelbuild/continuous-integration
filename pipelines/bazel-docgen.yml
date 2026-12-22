@@ -9,7 +9,7 @@ steps:
       queue: default
     plugins:
       docker#v3.8.0:
-        image: gcr.io/bazel-public/docgen@sha256:e6ac038ad949be3e18573735e8a46f5ac74f2e59af2196ed50da0187ea87c259
+        image: gcr.io/bazel-public/docgen@sha256:6549fff42e4400f4eda2905b9c37b4ee808e9cb8ae39948de94805cf89be6228
         network: host
         volumes:
           - "/etc/group:/etc/group:ro"

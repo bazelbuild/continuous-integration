@@ -13,7 +13,7 @@ resource "buildkite_pipeline" "update-git-mirror-tar-ball" {
         "./gitbundle.sh"
       ],
       label = "Creating git mirror tar ball",
-      image = "gcr.io/bazel-public/ubuntu2204@sha256:a8fc286aaca55230a3c2dddd3a5311770e6f609fa31f53447866c3b3bfb74398"
+      image = "gcr.io/bazel-public/ubuntu2204@sha256:fb2ce7e6b5f2f91189ba0a8ad4ab6ef0dae06fdbfb5c68c12a1f9158b52990d9"
     }
   })
   allow_rebuilds             = true
@@ -54,9 +54,9 @@ resource "buildkite_pipeline" "update-git-mirror-tar-ball" {
 
 resource "buildkite_pipeline_schedule" "update-git-mirror-tar-ball" {
   pipeline_id = buildkite_pipeline.update-git-mirror-tar-ball.id
-  label       = "Update git mirror tar ball weekly"
+  label       = "Update git mirror tar ball monthly"
   branch      = "master"
-  cronline    = "0 3 * * 1" # Every Monday at 3 AM UTC
+  cronline    = "0 3 1 * *" # 1st of the month at 3 AM UTC, before the monthly full VM image builds
 }
 
 resource "buildkite_pipeline" "mirror-bazel-external-deps" {
@@ -72,7 +72,7 @@ resource "buildkite_pipeline" "mirror-bazel-external-deps" {
         "./tools/mirror_external_deps.py --upload"
       ],
       label = ":mirror: Mirror missing artifacts",
-      image = "gcr.io/bazel-public/ubuntu2204@sha256:a8fc286aaca55230a3c2dddd3a5311770e6f609fa31f53447866c3b3bfb74398"
+      image = "gcr.io/bazel-public/ubuntu2204@sha256:fb2ce7e6b5f2f91189ba0a8ad4ab6ef0dae06fdbfb5c68c12a1f9158b52990d9"
     }
   })
   allow_rebuilds             = true
@@ -135,10 +135,15 @@ resource "buildkite_pipeline" "create-linux-vm-image" {
     priority = 100,
     steps = {
       commands = [
+        "if [ \"$${BAZEL_REFRESH_VM_IMAGE:-}\" = \"1\" ] && [ \"$(date -u +%d)\" = \"01\" ]; then",
+        "  echo \"Skipping the daily refresh on the 1st of the month; the monthly full build runs today.\"",
+        "  buildkite-agent annotate --style info --context skip-refresh \"Skipping the daily refresh on the 1st of the month; the monthly full build runs today.\"",
+        "  exit 0",
+        "fi",
         "bash -c 'set -euo pipefail; curl -s \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/pipelines/publish-vm-image.yml?$(date +%s)\" | tee /dev/tty | buildkite-agent pipeline upload --replace'"
       ],
       label = ":pipeline:",
-      image = "gcr.io/bazel-public/ubuntu2204@sha256:a8fc286aaca55230a3c2dddd3a5311770e6f609fa31f53447866c3b3bfb74398"
+      image = "gcr.io/bazel-public/ubuntu2204@sha256:fb2ce7e6b5f2f91189ba0a8ad4ab6ef0dae06fdbfb5c68c12a1f9158b52990d9"
     }
   })
   allow_rebuilds             = true
@@ -157,13 +162,23 @@ resource "buildkite_pipeline" "create-linux-vm-image" {
   }
 }
 
-# Mondays 04:00 UTC = Munich 05:00 CET / 06:00 CEST, New York Sun 23:00 EST / Mon 00:00 EDT
+# 1st of every month at 04:00 UTC = Munich 05:00 CET / 06:00 CEST, New York 23:00 EST / 00:00 EDT
 # (outside Munich and New York working hours).
 resource "buildkite_pipeline_schedule" "create-linux-vm-image" {
   pipeline_id = buildkite_pipeline.create-linux-vm-image.id
-  label       = "Create Linux VM image weekly"
+  label       = "Create Linux VM image monthly"
   branch      = "master"
-  cronline    = "0 4 * * 1"
+  cronline    = "0 4 1 * *"
+  message     = "Scheduled monthly full image build"
+}
+
+resource "buildkite_pipeline_schedule" "refresh-linux-vm-image" {
+  pipeline_id = buildkite_pipeline.create-linux-vm-image.id
+  label       = "Refresh Linux VM image daily (Mon-Thu)"
+  branch      = "master"
+  cronline    = "0 7 * * 1-4"
+  message     = "Scheduled daily image refresh"
+  env         = { BAZEL_REFRESH_VM_IMAGE = "1" }
 }
 
 resource "buildkite_pipeline" "collect-infra-ci-metrics" {
@@ -178,11 +193,11 @@ resource "buildkite_pipeline" "collect-infra-ci-metrics" {
       commands = [
         "cd buildkite",
         "python3 -m pip install --upgrade pip setuptools wheel",
-        "python3 -m pip install pyyaml requests google-cloud-kms google-cloud-bigquery",
+        "python3 -m pip install pyyaml requests google-cloud-bigquery",
         "python3 collect_infra_metrics.py"
       ],
       label = ":chart_with_upwards_trend: Collect Infra CI-Metrics",
-      image = "gcr.io/bazel-public/ubuntu2204@sha256:a8fc286aaca55230a3c2dddd3a5311770e6f609fa31f53447866c3b3bfb74398"
+      image = "gcr.io/bazel-public/ubuntu2204@sha256:fb2ce7e6b5f2f91189ba0a8ad4ab6ef0dae06fdbfb5c68c12a1f9158b52990d9"
     }
   })
   allow_rebuilds             = true
@@ -300,10 +315,15 @@ resource "buildkite_pipeline" "create-windows-vm-image" {
     priority = 100,
     steps = {
       commands = [
+        "if [ \"$${BAZEL_REFRESH_VM_IMAGE:-}\" = \"1\" ] && [ \"$(date -u +%d)\" = \"01\" ]; then",
+        "  echo \"Skipping the daily refresh on the 1st of the month; the monthly full build runs today.\"",
+        "  buildkite-agent annotate --style info --context skip-refresh \"Skipping the daily refresh on the 1st of the month; the monthly full build runs today.\"",
+        "  exit 0",
+        "fi",
         "bash -c 'set -euo pipefail; curl -s \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/pipelines/publish-vm-image.yml?$(date +%s)\" | tee /dev/tty | buildkite-agent pipeline upload --replace'"
       ],
       label = ":pipeline:",
-      image = "gcr.io/bazel-public/ubuntu2204@sha256:a8fc286aaca55230a3c2dddd3a5311770e6f609fa31f53447866c3b3bfb74398"
+      image = "gcr.io/bazel-public/ubuntu2204@sha256:fb2ce7e6b5f2f91189ba0a8ad4ab6ef0dae06fdbfb5c68c12a1f9158b52990d9"
     }
   })
   allow_rebuilds             = true
@@ -322,13 +342,23 @@ resource "buildkite_pipeline" "create-windows-vm-image" {
   }
 }
 
-# Mondays 05:00 UTC = Munich 06:00 CET / 07:00 CEST, New York Mon 00:00 EST / 01:00 EDT
+# 1st of every month at 05:00 UTC = Munich 06:00 CET / 07:00 CEST, New York 00:00 EST / 01:00 EDT
 # (outside working hours; 1h after Linux so testing presubmits don't overlap bk-testing-docker recreate).
 resource "buildkite_pipeline_schedule" "create-windows-vm-image" {
   pipeline_id = buildkite_pipeline.create-windows-vm-image.id
-  label       = "Create Windows VM image weekly"
+  label       = "Create Windows VM image monthly"
   branch      = "master"
-  cronline    = "0 5 * * 1"
+  cronline    = "0 5 1 * *"
+  message     = "Scheduled monthly full image build"
+}
+
+resource "buildkite_pipeline_schedule" "refresh-windows-vm-image" {
+  pipeline_id = buildkite_pipeline.create-windows-vm-image.id
+  label       = "Refresh Windows VM image daily (Mon-Thu)"
+  branch      = "master"
+  cronline    = "0 8 * * 1-4"
+  message     = "Scheduled daily image refresh"
+  env         = { BAZEL_REFRESH_VM_IMAGE = "1" }
 }
 
 resource "buildkite_pipeline" "docgen-bazel-blog" {
@@ -450,7 +480,7 @@ resource "buildkite_pipeline" "docker-update" {
         "bash -c 'set -euo pipefail; curl -s \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/pipelines/docker-update.yml?$(date +%s)\" | tee /dev/tty | buildkite-agent pipeline upload --replace'"
       ],
       label = ":pipeline:",
-      image = "gcr.io/bazel-public/ubuntu2404@sha256:4bc65868dcac6d63d5ecca1685c7a41e8549a5f38e041ff1f2edc8101cf213b8"
+      image = "gcr.io/bazel-public/ubuntu2404@sha256:6f583984bc775015a0a5ec00e62f83d69a8cce5914003e3e23d7441b1db7fe3a"
     }
   })
   allow_rebuilds             = true

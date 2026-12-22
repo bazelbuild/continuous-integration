@@ -85,6 +85,13 @@ def create_instance(name, **kwargs):
         raise Exception('"{}" returned unexpected error:\n{}'.format(e.cmd, e.stderr))
 
 
+def bulk_create_instances(**kwargs):
+    try:
+        return gcloud("compute", "instances", "bulk", "create", **kwargs)
+    except subprocess.CalledProcessError as e:
+        raise Exception('"{}" returned unexpected error:\n{}'.format(e.cmd, e.stderr))
+
+
 def delete_instance(name, **kwargs):
     try:
         return gcloud("compute", "instances", "delete", name, "--quiet", **kwargs)
@@ -182,6 +189,24 @@ def delete_instance_template(name, **kwargs):
 def create_image(name, **kwargs):
     try:
         return gcloud("compute", "images", "create", name, **kwargs)
+    except subprocess.CalledProcessError as e:
+        raise Exception('"{}" returned unexpected error:\n{}'.format(e.cmd, e.stderr))
+
+
+def delete_image(name, **kwargs):
+    try:
+        return gcloud("compute", "images", "delete", name, "--quiet", **kwargs)
+    except subprocess.CalledProcessError as e:
+        # It's not an error if 'delete' failed, because the object didn't exist in the first place.
+        # But we do want to error out on other unexpected errors.
+        if not re.search(r"The resource .* was not found", e.stderr):
+            raise Exception('"{}" returned unexpected error:\n{}'.format(e.cmd, e.stderr))
+        return e
+
+
+def list_images(**kwargs):
+    try:
+        return json.loads(gcloud("compute", "images", "list", "--format=json", **kwargs).stdout)
     except subprocess.CalledProcessError as e:
         raise Exception('"{}" returned unexpected error:\n{}'.format(e.cmd, e.stderr))
 

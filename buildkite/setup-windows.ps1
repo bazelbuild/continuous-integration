@@ -13,14 +13,151 @@ Add-Type -AssemblyName "System.IO.Compression.FileSystem"
 
 function Write-SerialLog($msg) {
     $port = New-Object System.IO.Ports.SerialPort COM1,9600,None,8,one
-    $port.Open()
-    $port.WriteLine("[setup-windows.ps1]: $msg")
-    $port.Close()
+    try {
+        $port.Open()
+        foreach ($line in ($msg -split "`r?`n")) {
+            $port.WriteLine("[setup-windows.ps1]: $line")
+        }
+    } finally {
+        if ($port.IsOpen) {
+            $port.Close()
+        }
+    }
 }
 
-## If choco is already installed, this is the second time the VM starts up, run GCESysprep and then shutdown
+function Write-SerialLogFileTail($pattern, $tailLines = 40) {
+    $file = Get-ChildItem -Path $pattern -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending |
+        Select-Object -First 1
+    if (-not $file) {
+        return
+    }
+    $queue = New-Object 'System.Collections.Generic.Queue[string]'
+    $fs = [System.IO.File]::Open(
+        $file.FullName,
+        [System.IO.FileMode]::Open,
+        [System.IO.FileAccess]::Read,
+        [System.IO.FileShare]::ReadWrite
+    )
+    try {
+        $sr = New-Object System.IO.StreamReader($fs)
+        try {
+            while (($line = $sr.ReadLine()) -ne $null) {
+                if ($queue.Count -ge $tailLines) {
+                    $null = $queue.Dequeue()
+                }
+                $queue.Enqueue($line)
+            }
+        } finally {
+            $sr.Dispose()
+        }
+    } finally {
+        $fs.Dispose()
+    }
+    if ($queue.Count -gt 0) {
+        $tail = ($queue.ToArray() -join "`n")
+        Write-SerialLog "--- Tail of $($file.FullName) ---`n$tail"
+    }
+}
+
+trap {
+    $err = $_
+    $lineNum = $err.InvocationInfo.ScriptLineNumber
+    $lineText = if ($err.InvocationInfo.Line) { $err.InvocationInfo.Line.Trim() } else { "" }
+    Write-SerialLog "ERROR: setup-windows.ps1 failed at line ${lineNum}: $($err.Exception.Message)"
+    if ($lineText) {
+        Write-SerialLog "ERROR: Failing command: $lineText"
+    }
+    try {
+        Write-SerialLogFileTail "c:\setup-stderr-*.log" 40
+        Write-SerialLogFileTail "c:\setup-stdout-*.log" 40
+    } catch {
+        Write-SerialLog "ERROR: Failed to read setup logs: $($_.Exception.Message)"
+    }
+    Write-SerialLog "FATAL: setup-windows.ps1 aborted."
+    exit 1
+}
+
+## If choco is already installed, this is the second time the VM starts up (or an incremental image refresh),
+## refresh the Git mirrors, run GCESysprep, and then shutdown.
+function Sanitize-GitMirrors($mirrorRoot) {
+    if (-not (Test-Path $mirrorRoot)) {
+        return
+    }
+    $reparse = Get-ChildItem -Path $mirrorRoot -Recurse -Force -Attributes ReparsePoint -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($reparse) {
+        throw "Symlinks or reparse points found in ${mirrorRoot}; aborting."
+    }
+    Get-ChildItem -Path $mirrorRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+        $hooksDir = Join-Path $_.FullName "hooks"
+        if (Test-Path $hooksDir) { Remove-Item -Recurse -Force $hooksDir }
+        $cfgPath = Join-Path $_.FullName "config"
+        if (Test-Path $cfgPath) {
+            $remoteUrl = (& git config --file $cfgPath --get remote.origin.url 2>$null)
+            $safeCfg = "[core]`n`trepositoryformatversion = 0`n`tfilemode = false`n`tbare = true`n[pack]`n`tcompression = 9`n"
+            [System.IO.File]::WriteAllText($cfgPath, $safeCfg)
+            if ($remoteUrl -match '^(https://|git@[A-Za-z0-9][A-Za-z0-9._-]*:)') {
+                & git config --file $cfgPath -- remote.origin.url $remoteUrl
+                & git config --file $cfgPath -- remote.origin.fetch "+refs/heads/*:refs/heads/*"
+            }
+        }
+    }
+}
+
 if (Get-Command choco -ErrorAction SilentlyContinue) {
-    Write-SerialLog "choco is already installed, this is the second time the VM starts up, running GCESysprep and then shutdown..."
+    Write-SerialLog "choco is already installed, refreshing Git mirrors, running GCESysprep and then shutdown..."
+    $mirror_root = "c:\buildkite\bazelbuild"
+    if (Test-Path $mirror_root) {
+        Sanitize-GitMirrors $mirror_root
+        $repos = @(Get-ChildItem -Path $mirror_root -Directory)
+        $batchSize = 8
+        for ($i = 0; $i -lt $repos.Count; $i += $batchSize) {
+            $end = [Math]::Min($i + $batchSize - 1, $repos.Count - 1)
+            $procs = @()
+            foreach ($repo in $repos[$i..$end]) {
+                $dir = $repo.FullName
+                & git -c safe.bareRepository=all -c core.fsmonitor=false -c core.sshCommand=false --git-dir="$dir" config -- remote.origin.fetch "+refs/heads/*:refs/heads/*"
+                $procs += Start-Process -FilePath "git.exe" -ArgumentList "-c safe.bareRepository=all -c core.fsmonitor=false -c core.sshCommand=false --git-dir=`"$dir`" fetch --prune --tags origin" -NoNewWindow -PassThru
+            }
+            if ($procs.Count -gt 0) {
+                $procs | Wait-Process
+            }
+        }
+        $bazel_mirror = "$mirror_root\https---github-com-bazelbuild-bazel-git"
+        if (Test-Path $bazel_mirror) {
+            Write-SerialLog "Pre-warming / refreshing Bazel repository cache..."
+            $repo_cache = "c:\buildkite\bazeltest_repo_cache"
+            $fetch_exit = -1
+            $ErrorActionPreference = "Continue"
+            Remove-Item "c:\temp\bazel", "c:\temp\bazel_root" -Recurse -Force -ErrorAction Ignore
+            & git clone $bazel_mirror "c:\temp\bazel"
+            if (Test-Path "c:\temp\bazel") {
+                Push-Location "c:\temp\bazel"
+                try {
+                    $global:LASTEXITCODE = -1
+                    & c:\bazel\bazel.exe --batch --output_user_root="c:\temp\bazel_root" fetch --repository_cache="$repo_cache" '--repo_contents_cache=' //src:bazel.exe //src:test_repos
+                    $fetch_exit = $global:LASTEXITCODE
+                } finally {
+                    Pop-Location
+                }
+            }
+            $cache_mb = 0
+            if (Test-Path $repo_cache) {
+                $bytes = (Get-ChildItem -Path $repo_cache -Recurse -File -ErrorAction Ignore | Measure-Object -Property Length -Sum).Sum
+                if ($bytes) {
+                    $cache_mb = [Math]::Round($bytes / 1MB, 1)
+                }
+            }
+            Remove-Item "c:\temp\bazel", "c:\temp\bazel_root" -Recurse -Force -ErrorAction Ignore
+            $ErrorActionPreference = "Stop"
+            if ($fetch_exit -ne 0) {
+                throw "Bazel repository cache warm-up failed (exit $fetch_exit)"
+            }
+            Write-SerialLog "Bazel repository cache warm-up succeeded (exit 0), cache size: $cache_mb MB"
+        }
+        Import-Module NTFSSecurity
+        Add-NTFSAccess -Path "C:\buildkite" -Account "b" -AccessRights FullControl
+    }
     GCESysprep
     exit 0
 }
@@ -290,6 +427,7 @@ $bazelbuild_root = "c:\buildkite"
 Write-Host "Unpacking Git snapshot..."
 Expand-Archive -LiteralPath $bazelbuild_zip -DestinationPath $bazelbuild_root -Force
 Remove-Item $bazelbuild_zip
+Sanitize-GitMirrors "${bazelbuild_root}\bazelbuild"
 
 ## Download and install the Buildkite agent.
 Write-SerialLog "Installing Buildkite agent and NSSM service..."
