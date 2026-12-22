@@ -3667,6 +3667,94 @@ def create_step(
     return step
 
 
+# Variables that Docker steps forward from the job environment into the container. Docker steps
+# don't propagate the whole job environment, so every variable that is read inside the container
+# has to be listed here. Keep in sync with buildkite/terraform/docker_env_allowlist.json.
+DOCKER_ENV_ALLOWLIST = (
+    # Set on the host or by agent hooks.
+    "ANDROID_HOME",
+    "ANDROID_NDK_HOME",
+    "BUILDKITE_ARTIFACT_UPLOAD_DESTINATION",
+    "CHECKOUT_DURATION_S",
+    "CHECKOUT_END_TIME",
+    "GIT_HTTP_LOW_SPEED_LIMIT",
+    "GIT_HTTP_LOW_SPEED_TIME",
+    # Buildkite job metadata.
+    "BUILDKITE",
+    "BUILDKITE_AGENT_ENDPOINT",
+    "BUILDKITE_AGENT_ID",
+    "BUILDKITE_AGENT_META_DATA_QUEUE",
+    "BUILDKITE_AGENT_NAME",
+    "BUILDKITE_BRANCH",
+    "BUILDKITE_BUILD_CREATOR",
+    "BUILDKITE_BUILD_ID",
+    "BUILDKITE_BUILD_NUMBER",
+    "BUILDKITE_BUILD_URL",
+    "BUILDKITE_COMMIT",
+    "BUILDKITE_JOB_ID",
+    "BUILDKITE_LABEL",
+    "BUILDKITE_MESSAGE",
+    "BUILDKITE_ORGANIZATION_SLUG",
+    "BUILDKITE_PARALLEL_JOB",
+    "BUILDKITE_PARALLEL_JOB_COUNT",
+    "BUILDKITE_PIPELINE_DEFAULT_BRANCH",
+    "BUILDKITE_PIPELINE_SLUG",
+    "BUILDKITE_PULL_REQUEST",
+    "BUILDKITE_PULL_REQUEST_BASE_BRANCH",
+    "BUILDKITE_PULL_REQUEST_LABELS",
+    "BUILDKITE_PULL_REQUEST_REPO",
+    "BUILDKITE_REPO",
+    "BUILDKITE_RETRY_COUNT",
+    "BUILDKITE_STEP_ID",
+    "BUILDKITE_TAG",
+    "CI",
+    # Settings from the pipeline, build, schedule or step environment.
+    "BAD_BAZEL_COMMIT",
+    "BAZELCI_DOWNSTREAM_PIPELINE",
+    "BAZELCI_LOCAL_RUN",
+    "BAZELCI_REQUIRE_PR_SECURITY_SCAN",
+    "BAZELISK_CLEAN",
+    "CI_CONCURRENCY_GROUP",
+    "CI_RESOURCE_PERCENTAGE",
+    "CI_SKIP_TASKS",
+    "DISABLE_BAZEL_DIFF",
+    "DISABLE_MODIFIED_FILES_DETECTION",
+    "DISABLE_TEST_CACHE",
+    "ENABLE_BAZELISK_MIGRATE",
+    "ENABLE_METRICS_COLLECTION",
+    "EXCLUDE_DEV_DEPS",
+    "EXP_USE_CQUERY",
+    "GOOD_BAZEL_COMMIT",
+    "INCOMPATIBLE_FLAGS",
+    "LC_ALL",
+    "MODULE_SELECTIONS",
+    "NEEDS_CLEAN",
+    "PLATFORM_NAME",
+    "PROJECT_COMMIT",
+    "PROJECT_NAME",
+    "REPEAT_TIMES",
+    "SELECT_TOP_BCR_MODULES",
+    "SKIP_WAIT_FOR_APPROVAL",
+    "SMOKE_TEST_PERCENTAGE",
+    "TARGET_MODULE",
+    "TASK_NAME",
+    "TASK_NAME_LIST",
+    "TEST_DURATIONS_GCS_GENERATION",
+    "UPDATE_BAZEL_LOCK_FILE",
+    "USE_BAZEL_DIFF",
+    "USE_BAZEL_VERSION",
+    "USE_BAZELISK_MIGRATE",
+    "USE_SMART_SHARDING",
+)
+
+# Variables that are only read in the bazel-testing org.
+DOCKER_TESTING_ENV_ALLOWLIST = (
+    "BAZELCI_AGENT_REPO",
+    "BAZELCI_AGENT_VERSION",
+    "BAZELCI_GITHUB_REF",
+)
+
+
 def create_docker_step(
     label,
     image,
@@ -3676,11 +3764,14 @@ def create_docker_step(
     enable_soft_fail=False,
     skip_checkout=False,
 ):
-    env = ["ANDROID_HOME", "ANDROID_NDK_HOME", "BUILDKITE_ARTIFACT_UPLOAD_DESTINATION", "CHECKOUT_DURATION_S", "CHECKOUT_END_TIME"]
+    env = list(DOCKER_ENV_ALLOWLIST)
+    if THIS_IS_TESTING:
+        env += DOCKER_TESTING_ENV_ALLOWLIST
     if THIS_IS_TRUSTED:
         # For the trusted Linux arm64 machine to upload artifacts
-        env += ["GOOGLE_APPLICATION_CREDENTIALS"]
+        env.append("GOOGLE_APPLICATION_CREDENTIALS")
     if additional_env_vars:
+        env = [e for e in env if e not in additional_env_vars]
         env += ["{}={}".format(k, v) for k, v in additional_env_vars.items()]
 
     step = {
@@ -3695,7 +3786,7 @@ def create_docker_step(
                 "image": image,
                 "network": "host",
                 "privileged": True,
-                "propagate-environment": True,
+                "propagate-environment": False,
                 "propagate-uid-gid": True,
                 "volumes": [
                     "/etc/group:/etc/group:ro",

@@ -21,6 +21,7 @@ os.environ["BUILDKITE_PIPELINE_SLUG"] = "test"
 
 import bazelci
 import json
+import re
 import shlex
 import shutil
 import subprocess
@@ -1673,6 +1674,97 @@ class PublishVmImagePipelineTest(unittest.TestCase):
         ]
         self.assertEqual(len(annotate_steps), 1)
         self.assertEqual(annotate_steps[0].get("if"), "build.branch != pipeline.default_branch")
+
+
+class DockerStepEnvironmentTest(unittest.TestCase):
+    _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    def _docker_env(self, step):
+        config = step["plugins"]["docker#v3.8.0"]
+        self.assertIs(config["propagate-environment"], False)
+        return config["environment"]
+
+    def _create_docker_step_env(self, testing=False, trusted=False, **kwargs):
+        with mock.patch.multiple(bazelci, THIS_IS_TESTING=testing, THIS_IS_TRUSTED=trusted):
+            return self._docker_env(bazelci.create_docker_step("label", "image", **kwargs))
+
+    def test_create_docker_step_environment(self):
+        base = list(bazelci.DOCKER_ENV_ALLOWLIST)
+        self.assertEqual(self._create_docker_step_env(), base)
+        testing = self._create_docker_step_env(testing=True)
+        self.assertLessEqual(set(bazelci.DOCKER_TESTING_ENV_ALLOWLIST), set(testing))
+        self.assertNotIn("GOOGLE_APPLICATION_CREDENTIALS", testing)
+        trusted = self._create_docker_step_env(trusted=True)
+        self.assertIn("GOOGLE_APPLICATION_CREDENTIALS", trusted)
+        self.assertNotIn("BAZELCI_GITHUB_REF", trusted)
+        self.assertEqual(
+            self._create_docker_step_env(
+                additional_env_vars={"DOCS_DIR": "docs", "LC_ALL": "C.UTF-8"}
+            ),
+            [e for e in base if e != "LC_ALL"] + ["DOCS_DIR=docs", "LC_ALL=C.UTF-8"],
+        )
+
+    def test_allowlist_contains_ci_settings_and_no_credentials(self):
+        allowlist = set(bazelci.DOCKER_ENV_ALLOWLIST)
+        settings = {value for name, value in vars(bazelci).items() if name.endswith("_ENV_VAR")}
+        self.assertIn("TEST_DURATIONS_GCS_GENERATION", settings)
+        self.assertLessEqual(settings, allowlist)
+        sensitive = {
+            name
+            for name in allowlist | set(bazelci.DOCKER_TESTING_ENV_ALLOWLIST)
+            if any(word in name for word in bazelci._SENSITIVE_ENV_VAR_SUBSTRINGS)
+        }
+        # "INCOMPATIBLE_FLAGS" matches the "PAT" substring in _SENSITIVE_ENV_VAR_SUBSTRINGS.
+        self.assertEqual(sensitive, {"INCOMPATIBLE_FLAGS"})
+
+    def test_terraform_allowlist_json_matches_python_allowlist(self):
+        with open(os.path.join(self._ROOT, "buildkite", "terraform", "docker_env_allowlist.json"), encoding="utf-8") as f:
+            actual = json.load(f)
+        self.assertEqual(actual, sorted(set(actual)))
+        self.assertEqual(actual, sorted(bazelci.DOCKER_ENV_ALLOWLIST))
+
+    def _template_extra_env_names(self, org):
+        with open(os.path.join(self._ROOT, "buildkite", "terraform", org, "pipeline.yml.tpl"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("propagate-environment: false", text)
+        self.assertNotIn("propagate-environment: true", text)
+        m = re.search(
+            r'environment: \$\{jsonencode\((?:sort\(distinct\(concat\()?jsondecode\(file\("\.\./docker_env_allowlist\.json"\)\)(?:, \[(.*?)\]\)\)\))?\)\}\n',
+            text,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(m, org)
+        body = re.sub(r",\s*$", "", m.group(1).strip()) if m.group(1) else ""
+        return json.loads(f"[{body}]")
+
+    def test_terraform_templates_forward_allowlist_and_pipeline_envs(self):
+        for org, extras in (
+            ("bazel", set()),
+            ("bazel-testing", set(bazelci.DOCKER_TESTING_ENV_ALLOWLIST)),
+            (
+                "bazel-trusted",
+                {
+                    "BAZEL_PROD_INSTANCE_GROUPS",
+                    "BAZEL_REFRESH_VM_IMAGE",
+                    "BAZEL_TEST_VM_NAMES",
+                    "BAZEL_VM_NAMES",
+                    "release_name",
+                },
+            ),
+        ):
+            with self.subTest(org=org):
+                self.assertCountEqual(self._template_extra_env_names(org), extras)
+
+    def test_continuous_integration_pipeline_forwards_allowlist(self):
+        with open(os.path.join(self._ROOT, "pipelines", "continuous-integration.yml"), encoding="utf-8") as f:
+            steps = yaml.safe_load(f)["steps"]
+        docker_steps = [s for s in steps if any("docker#v3.8.0" in p for p in s.get("plugins", []))]
+        self.assertEqual(len(docker_steps), 4)
+        for step in docker_steps:
+            (plugin,) = step["plugins"]
+            env = self._docker_env({"plugins": plugin})
+            self.assertEqual(env, sorted(set(env)))
+            self.assertLessEqual(set(env), set(bazelci.DOCKER_ENV_ALLOWLIST))
 
 
 class TestBinPackingSharding(unittest.TestCase):
