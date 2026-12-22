@@ -15,16 +15,17 @@ steps:
     agents:
       - "queue=default"
     plugins:
-      - docker#v3.8.0:
+      - docker#v3.8.0: &docker_defaults
           always-pull: true
           environment:
-            - "ANDROID_HOME"
-            - "ANDROID_NDK_HOME"
-            - "BUILDKITE_ARTIFACT_UPLOAD_DESTINATION"
+            - "BAZEL_REFRESH_VM_IMAGE"
+            - "BUILDKITE"
+            - "BUILDKITE_AGENT_ENDPOINT"
+            - "BUILDKITE_ORGANIZATION_SLUG"
           image: "gcr.io/bazel-public/ubuntu2204@sha256:3bd5c4fb9af73e7c7041c5abdde72e9192fc6e5ca0f7b6a6ef2d5fb4d9d4da12"
           network: "host"
           privileged: true
-          propagate-environment: true
+          propagate-environment: false
           propagate-uid-gid: true
           volumes:
             - "/etc/group:/etc/group:ro"
@@ -45,24 +46,8 @@ steps:
       - "queue=default"
     plugins:
       - docker#v3.8.0:
-          always-pull: true
-          environment:
-            - "ANDROID_HOME"
-            - "ANDROID_NDK_HOME"
-            - "BUILDKITE_ARTIFACT_UPLOAD_DESTINATION"
-          image: "gcr.io/bazel-public/ubuntu2204@sha256:3bd5c4fb9af73e7c7041c5abdde72e9192fc6e5ca0f7b6a6ef2d5fb4d9d4da12"
-          network: "host"
-          privileged: true
-          propagate-environment: true
-          propagate-uid-gid: true
-          volumes:
-            - "/etc/group:/etc/group:ro"
-            - "/etc/passwd:/etc/passwd:ro"
-            - "/etc/shadow:/etc/shadow:ro"
-            - "/opt/android-ndk-r15c:/opt/android-ndk-r15c:ro"
-            - "/opt/android-sdk-linux:/opt/android-sdk-linux:ro"
-            - "/var/lib/buildkite-agent:/var/lib/buildkite-agent"
-            - "/var/lib/gitmirrors:/var/lib/gitmirrors:ro"
+          <<: *docker_defaults
+          environment: []
 
   - wait
 
@@ -75,25 +60,13 @@ steps:
       - "queue=default"
     plugins:
       - docker#v3.8.0:
-          always-pull: true
+          <<: *docker_defaults
           environment:
-            - "ANDROID_HOME"
-            - "ANDROID_NDK_HOME"
             - "BAZEL_TEST_VM_NAMES=${BAZEL_TEST_VM_NAMES}"
-            - "BUILDKITE_ARTIFACT_UPLOAD_DESTINATION"
-          image: "gcr.io/bazel-public/ubuntu2204@sha256:3bd5c4fb9af73e7c7041c5abdde72e9192fc6e5ca0f7b6a6ef2d5fb4d9d4da12"
-          network: "host"
-          privileged: true
-          propagate-environment: true
-          propagate-uid-gid: true
-          volumes:
-            - "/etc/group:/etc/group:ro"
-            - "/etc/passwd:/etc/passwd:ro"
-            - "/etc/shadow:/etc/shadow:ro"
-            - "/opt/android-ndk-r15c:/opt/android-ndk-r15c:ro"
-            - "/opt/android-sdk-linux:/opt/android-sdk-linux:ro"
-            - "/var/lib/buildkite-agent:/var/lib/buildkite-agent"
-            - "/var/lib/gitmirrors:/var/lib/gitmirrors:ro"
+            - "BUILDKITE"
+            - "BUILDKITE_AGENT_ENDPOINT"
+            - "BUILDKITE_BUILD_URL"
+            - "BUILDKITE_ORGANIZATION_SLUG"
 
   - wait
 
@@ -109,24 +82,10 @@ steps:
       - "queue=default"
     plugins:
       - docker#v3.8.0:
-          always-pull: true
+          <<: *docker_defaults
           environment:
-            - "ANDROID_HOME"
-            - "ANDROID_NDK_HOME"
-            - "BUILDKITE_ARTIFACT_UPLOAD_DESTINATION"
-          image: "gcr.io/bazel-public/ubuntu2204@sha256:3bd5c4fb9af73e7c7041c5abdde72e9192fc6e5ca0f7b6a6ef2d5fb4d9d4da12"
-          network: "host"
-          privileged: true
-          propagate-environment: true
-          propagate-uid-gid: true
-          volumes:
-            - "/etc/group:/etc/group:ro"
-            - "/etc/passwd:/etc/passwd:ro"
-            - "/etc/shadow:/etc/shadow:ro"
-            - "/opt/android-ndk-r15c:/opt/android-ndk-r15c:ro"
-            - "/opt/android-sdk-linux:/opt/android-sdk-linux:ro"
-            - "/var/lib/buildkite-agent:/var/lib/buildkite-agent"
-            - "/var/lib/gitmirrors:/var/lib/gitmirrors:ro"
+            - "BUILDKITE"
+            - "BUILDKITE_AGENT_ENDPOINT"
 
   - wait
 
@@ -139,24 +98,8 @@ steps:
       - "queue=default"
     plugins:
       - docker#v3.8.0:
-          always-pull: true
-          environment:
-            - "ANDROID_HOME"
-            - "ANDROID_NDK_HOME"
-            - "BUILDKITE_ARTIFACT_UPLOAD_DESTINATION"
-          image: "gcr.io/bazel-public/ubuntu2204@sha256:3bd5c4fb9af73e7c7041c5abdde72e9192fc6e5ca0f7b6a6ef2d5fb4d9d4da12"
-          network: "host"
-          privileged: true
-          propagate-environment: true
-          propagate-uid-gid: true
-          volumes:
-            - "/etc/group:/etc/group:ro"
-            - "/etc/passwd:/etc/passwd:ro"
-            - "/etc/shadow:/etc/shadow:ro"
-            - "/opt/android-ndk-r15c:/opt/android-ndk-r15c:ro"
-            - "/opt/android-sdk-linux:/opt/android-sdk-linux:ro"
-            - "/var/lib/buildkite-agent:/var/lib/buildkite-agent"
-            - "/var/lib/gitmirrors:/var/lib/gitmirrors:ro"
+          <<: *docker_defaults
+          environment: []
 
   - wait
 
@@ -170,22 +113,12 @@ steps:
       - "queue=default"
     plugins:
       - docker#v3.8.0:
-          always-pull: true
+          <<: *docker_defaults
           environment:
-            - "ANDROID_HOME"
-            - "ANDROID_NDK_HOME"
+            - "BAZEL_PROD_INSTANCE_GROUPS=${BAZEL_PROD_INSTANCE_GROUPS}"
             - "BAZEL_TEST_VM_NAMES=${BAZEL_TEST_VM_NAMES}"
-            - "BUILDKITE_ARTIFACT_UPLOAD_DESTINATION"
-          image: "gcr.io/bazel-public/ubuntu2204@sha256:3bd5c4fb9af73e7c7041c5abdde72e9192fc6e5ca0f7b6a6ef2d5fb4d9d4da12"
-          network: "host"
-          privileged: true
-          propagate-environment: true
-          propagate-uid-gid: true
-          volumes:
-            - "/etc/group:/etc/group:ro"
-            - "/etc/passwd:/etc/passwd:ro"
-            - "/etc/shadow:/etc/shadow:ro"
-            - "/opt/android-ndk-r15c:/opt/android-ndk-r15c:ro"
-            - "/opt/android-sdk-linux:/opt/android-sdk-linux:ro"
-            - "/var/lib/buildkite-agent:/var/lib/buildkite-agent"
-            - "/var/lib/gitmirrors:/var/lib/gitmirrors:ro"
+            - "BAZEL_VM_NAMES=${BAZEL_VM_NAMES}"
+            - "BUILDKITE"
+            - "BUILDKITE_AGENT_ENDPOINT"
+            - "BUILDKITE_BUILD_URL"
+            - "BUILDKITE_ORGANIZATION_SLUG"

@@ -1766,6 +1766,40 @@ class DockerStepEnvironmentTest(unittest.TestCase):
             self.assertEqual(env, sorted(set(env)))
             self.assertLessEqual(set(env), set(bazelci.DOCKER_ENV_ALLOWLIST))
 
+    def test_all_pipeline_yamls_docker_steps_use_allowlists(self):
+        pipelines_dir = os.path.join(self._ROOT, "pipelines")
+        docker_files = set()
+        for name in sorted(os.listdir(pipelines_dir)):
+            if not name.endswith(".yml"):
+                continue
+            with open(os.path.join(pipelines_dir, name), encoding="utf-8") as f:
+                data = yaml.safe_load(f) or {}
+            for step in data.get("steps", []):
+                if not isinstance(step, dict):
+                    continue
+                plugins = step.get("plugins", [])
+                plugin_dicts = [plugins] if isinstance(plugins, dict) else plugins
+                for plugin in plugin_dicts:
+                    if not isinstance(plugin, dict):
+                        continue
+                    for plugin_name, config in plugin.items():
+                        if not plugin_name.startswith("docker#"):
+                            continue
+                        docker_files.add(name)
+                        self.assertIs(config.get("propagate-environment"), False, msg=name)
+                        env = config.get("environment", [])
+                        keys = [e.split("=", 1)[0] for e in env]
+                        self.assertEqual(len(keys), len(set(keys)), msg=f"{name}: duplicate env keys in {env}")
+                        sensitive = {
+                            k
+                            for k in keys
+                            if any(word in k for word in bazelci._SENSITIVE_ENV_VAR_SUBSTRINGS)
+                        }
+                        self.assertLessEqual(sensitive, {"GOOGLE_APPLICATION_CREDENTIALS"}, msg=name)
+                        if "GOOGLE_APPLICATION_CREDENTIALS" in sensitive:
+                            self.assertIn(name, {"bazel-release.yml", "java_tools-binaries.yml"}, msg=name)
+        self.assertIn("continuous-integration.yml", docker_files)
+
 
 class TestBinPackingSharding(unittest.TestCase):
     def _calculate_targets(self, platform="ubuntu2404"):

@@ -4,16 +4,16 @@ steps:
     agents:
       - "queue=default"
     plugins:
-      docker#v3.8.0:
+      docker#v3.8.0: &docker_defaults
         always-pull: true
         environment:
-          - ANDROID_HOME
-          - ANDROID_NDK_HOME
+          - BUILDKITE_AGENT_ENDPOINT
           - BUILDKITE_ARTIFACT_UPLOAD_DESTINATION
+          - BUILDKITE_BRANCH
         image: gcr.io/bazel-public/ubuntu2404@sha256:03d719907b8464043884cfcc483c37c4eb0458a06e02b486b1e5f614c9aa6a5c
         network: host
         privileged: true
-        propagate-environment: true
+        propagate-environment: false
         propagate-uid-gid: true
         shell: ["/bin/bash", "-e", "-c"]
         volumes:
@@ -40,25 +40,8 @@ steps:
       - "queue=default"
     plugins:
       docker#v3.8.0:
-        always-pull: true
-        environment:
-          - ANDROID_HOME
-          - ANDROID_NDK_HOME
-          - BUILDKITE_ARTIFACT_UPLOAD_DESTINATION
+        <<: *docker_defaults
         image: gcr.io/bazel-public/rockylinux8-releaser@sha256:92f0f19f627f821cecbc373579e8876284fab87f312d5ac15fc79738377e35a7
-        network: host
-        privileged: true
-        propagate-environment: true
-        propagate-uid-gid: true
-        shell: ["/bin/bash", "-e", "-c"]
-        volumes:
-          - "/etc/group:/etc/group:ro"
-          - "/etc/passwd:/etc/passwd:ro"
-          - "/etc/shadow:/etc/shadow:ro"
-          - "/opt/android-ndk-r15c:/opt/android-ndk-r15c:ro"
-          - "/opt/android-sdk-linux:/opt/android-sdk-linux:ro"
-          - "/var/lib/buildkite-agent:/var/lib/buildkite-agent"
-          - "/var/lib/gitmirrors:/var/lib/gitmirrors:ro"
     command: |
       git fetch origin master
       git fetch --force origin refs/notes/*:refs/notes/*
@@ -169,25 +152,8 @@ steps:
       - "queue=default"
     plugins:
       docker#v3.8.0:
-        always-pull: true
-        environment:
-          - ANDROID_HOME
-          - ANDROID_NDK_HOME
-          - BUILDKITE_ARTIFACT_UPLOAD_DESTINATION
+        <<: *docker_defaults
         image: gcr.io/bazel-public/rockylinux8-java8@sha256:bc26dd3b512ccdbc9c9be59b8394ff6626de6866fad8f2332f69ca8607454a81
-        network: host
-        privileged: true
-        propagate-environment: true
-        propagate-uid-gid: true
-        shell: ["/bin/bash", "-e", "-c"]
-        volumes:
-          - "/etc/group:/etc/group:ro"
-          - "/etc/passwd:/etc/passwd:ro"
-          - "/etc/shadow:/etc/shadow:ro"
-          - "/opt/android-ndk-r15c:/opt/android-ndk-r15c:ro"
-          - "/opt/android-sdk-linux:/opt/android-sdk-linux:ro"
-          - "/var/lib/buildkite-agent:/var/lib/buildkite-agent"
-          - "/var/lib/gitmirrors:/var/lib/gitmirrors:ro"
     command: |
       git fetch origin master
       git fetch --force origin refs/notes/*:refs/notes/*
