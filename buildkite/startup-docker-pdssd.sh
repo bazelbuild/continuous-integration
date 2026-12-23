@@ -23,6 +23,24 @@ set -euxo pipefail
 ### Prevent dpkg / apt-get / debconf from trying to access stdin.
 export DEBIAN_FRONTEND="noninteractive"
 
+### Block the kernel TLS (kTLS) module. Bazel CI does not use it.
+# Temporary mitigation for https://seclists.org/oss-sec/2026/q4/1214.
+# TODO: Remove this block when the VM image has a kernel with the fix.
+{
+  # "blacklist" only stops autoloading by alias. "install" also stops explicit
+  # loads and dependency loads that go through modprobe.
+  cat > /etc/modprobe.d/disable-ktls.conf <<'EOF'
+install tls /bin/false
+EOF
+  if [[ -d /sys/module/tls ]]; then
+    echo "The kernel TLS module is loaded. Unloading it."
+    modprobe -r tls || true
+  fi
+  if [[ -d /sys/module/tls ]]; then
+    echo "WARNING: The kernel TLS module is still present (in use or built in)." >&2
+  fi
+}
+
 ### Mount tmpfs to buildkite-agent's home.
 AGENT_HOME="/var/lib/buildkite-agent"
 mkdir -p "${AGENT_HOME}/.cache/bazel/_bazel_buildkite-agent"
