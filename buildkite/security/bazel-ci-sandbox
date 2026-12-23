@@ -63,34 +63,37 @@ profile bazel-ci-sandbox flags=(attach_disconnected,mediate_deleted) {
   audit deny /**/sys/net/ipv4/{[^p]**,p,p[^i]**,pi,pi[^n]**,pin,pin[^g]**,ping,ping[^_]**,ping_,ping_[^g]**,ping_g,ping_g[^r]**,ping_gr,ping_gr[^o]**,ping_gro,ping_gro[^u]**,ping_grou,ping_grou[^p]**,ping_group,ping_group[^_]**,ping_group_,ping_group_[^r]**,ping_group_r,ping_group_r[^a]**,ping_group_ra,ping_group_ra[^n]**,ping_group_ran,ping_group_ran[^g]**,ping_group_rang,ping_group_rang[^e]**,ping_group_range?**,ping_group_range/**} w,
   audit deny /**/sysrq-trigger rwklx,
   audit deny /**/kcore rwklx,
+  audit deny /**/proc/{acpi,bus,driver,irq}/** w,
+  audit deny /**/proc/{kmsg,mtrr} rwklx,
 
   # Bazel linux-sandbox mounts (inside its own user + mount namespace).
   mount options=(rw, rprivate) -> /,
   # Regular (/proc/) and hermetic (<sandbox>/proc/) mount proc with nosuid,nodev,noexec.
   # Bazel 7.x passes srcname="/proc" while Bazel 8+ passes srcname="proc"; both are
-  # allowed here while bind mounts of /proc are denied below.
+  # allowed here while non-proc bind mounts of /proc are denied below.
   mount fstype=proc options=(rw, nosuid, nodev, noexec),
   # Both regular (/sys/) and hermetic (<sandbox>/sys/) mount ro sysfs onto a sys/ target.
   mount fstype=sysfs options=(ro, nosuid, nodev, noexec) -> {/sys/,/**/sys/},
   mount fstype=tmpfs,
-  # Prevent bind-mounting /proc or any subdirectory under /proc or /sys anywhere.
-  # Explicit bind/rbind options on {/proc,/proc/} ensure fstype=proc with srcname="/proc"
-  # (used by Bazel 7.x linux-sandbox) is not blocked by an unqualified deny.
+  # Prevent non-recursive bind mounts of /proc anywhere, or mounting any subdirectory
+  # under /proc or /sys anywhere. Explicit bind options on {/proc,/proc/} ensure
+  # fstype=proc with srcname="/proc" (Bazel 7.x) and hermetic rbind -> /**/proc/
+  # (below) are not overridden by an unqualified deny.
   audit deny mount options=(rw, bind) {/proc,/proc/} -> /**,
   audit deny mount options=(ro, bind) {/proc,/proc/} -> /**,
-  audit deny mount options=(rw, rbind) {/proc,/proc/} -> /**,
-  audit deny mount options=(ro, rbind) {/proc,/proc/} -> /**,
   audit deny mount options=(rw, bind, nosuid) {/proc,/proc/} -> /**,
-  audit deny mount options=(rw, rbind, nosuid) {/proc,/proc/} -> /**,
   audit deny mount /proc/?** -> /**,
   audit deny mount /sys/?** -> /**,
-  # Bind mounts (excluding /proc and /sys as source so /proc cannot be bind-mounted
-  # and /sys can only be bound onto a /**/sys/ target).
+  # Bind mounts (excluding /proc and /sys as source so /proc can only be recursively
+  # bound onto /**/proc/ and /sys can only be recursively bound onto /**/sys/).
   mount options=(rw, bind) /{[^ps]**,p,p[^r]**,pr,pr[^o]**,pro,pro[^c]**,proc[^/]**,s,s[^y]**,sy,sy[^s]**,sys[^/]**} -> /**,
   mount options=(rw, rbind) /{[^ps]**,p,p[^r]**,pr,pr[^o]**,pro,pro[^c]**,proc[^/]**,s,s[^y]**,sy,sy[^s]**,sys[^/]**} -> /**,
   mount options=(ro, rbind) /{[^ps]**,p,p[^r]**,pr,pr[^o]**,pro,pro[^c]**,proc[^/]**,s,s[^y]**,sy,sy[^s]**,sys[^/]**} -> /**,
   mount options=(rw, bind, nosuid) /{[^ps]**,p,p[^r]**,pr,pr[^o]**,pro,pro[^c]**,proc[^/]**,s,s[^y]**,sy,sy[^s]**,sys[^/]**} -> /**,
-  # Hermetic linux-sandbox without a netns bind-mounts /sys onto <sandbox>/sys/.
+  # Hermetic linux-sandbox bind-mounts /proc onto <sandbox>/proc/ (via --sandbox_add_mount_pair=/proc/)
+  # and /sys onto <sandbox>/sys/ (without netns or via --sandbox_add_mount_pair=/sys/).
+  mount options=(rw, rbind) {/proc,/proc/} -> /**/proc/,
+  mount options=(ro, rbind) {/proc,/proc/} -> /**/proc/,
   mount options=(rw, rbind) {/sys,/sys/} -> /**/sys/,
   mount options=(ro, rbind) {/sys,/sys/} -> /**/sys/,
   # Remounts (both ro and rw): linux-sandbox preserves existing filesystem flags

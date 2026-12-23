@@ -2721,7 +2721,10 @@ class DockerSecurityModeTest(unittest.TestCase):
         }
 
         def fake_open(path, mode="r", *args, **kwargs):
-            if "w" in mode and path == "/tmp/probe_ws/src/pkg/sys/foo.txt":
+            if "w" in mode and path in (
+                "/tmp/probe_ws/src/pkg/sys/foo.txt",
+                "/tmp/probe_ws/src/pkg/proc/foo.txt",
+            ):
                 return io.StringIO()
             if path in fake_files:
                 return io.StringIO(fake_files[path])
@@ -2736,7 +2739,7 @@ class DockerSecurityModeTest(unittest.TestCase):
             joined = " ".join(cmd)
             if (
                 "probe_bind_proc" in joined
-                or "probe_rbind_proc" in joined
+                or "probe_rbind_proc_evil" in joined
                 or "mount --rbind /proc/sys" in joined
                 or "probe_sys_evil" in joined
                 or "probe_sys_sub" in joined
@@ -2784,8 +2787,9 @@ class DockerSecurityModeTest(unittest.TestCase):
                 bazelci.run_docker_security_probe()
             cmds = [call.args[0] for call in mock_run.call_args_list]
             self.assertTrue(any("probe_bind_proc" in " ".join(c) for c in cmds))
-            self.assertTrue(any("probe_rbind_proc" in " ".join(c) for c in cmds))
+            self.assertTrue(any("probe_rbind_proc_evil" in " ".join(c) for c in cmds))
             self.assertTrue(any("/proc" in c and c.count("/proc") >= 2 for c in cmds))
+            self.assertTrue(any("hermetic /proc rbind" in " ".join(c) for c in cmds))
 
             # When the fresh-proc bypass subprocess fails (e.g. core_pattern opened), probe fails.
             def fake_run_bypass_fail(cmd, **kwargs):
@@ -2810,13 +2814,16 @@ class DockerSecurityModeTest(unittest.TestCase):
         with open(profile_path, "r", encoding="utf-8") as f:
             content = f.read()
 
-        # Bazel 7.x mounts proc with srcname="/proc" and flags=(rw, nosuid, nodev, noexec).
-        # An unqualified `audit deny mount /proc -> /**,` would override this allow rule.
+        # Bazel 7.x mounts proc with srcname="/proc" and flags=(rw, nosuid, nodev, noexec),
+        # and hermetic linux-sandbox (--sandbox_add_mount_pair=/proc/) recursively bind-mounts
+        # /proc/ onto <sandbox>/proc/. Unqualified /proc or rbind denies would override these.
         self.assertIn("mount fstype=proc options=(rw, nosuid, nodev, noexec),", content)
         self.assertNotIn("audit deny mount /proc -> /**,", content)
+        self.assertNotIn("audit deny mount options=(rw, rbind) {/proc,/proc/} -> /**,", content)
         self.assertIn("audit deny mount options=(rw, bind) {/proc,/proc/} -> /**,", content)
-        self.assertIn("audit deny mount options=(rw, rbind) {/proc,/proc/} -> /**,", content)
         self.assertIn("audit deny mount /proc/?** -> /**,", content)
+        self.assertIn("mount options=(rw, rbind) {/proc,/proc/} -> /**/proc/,", content)
+        self.assertIn("mount options=(ro, rbind) {/proc,/proc/} -> /**/proc/,", content)
 
         def aare_to_regex(pattern):
             out = ["^"]
@@ -2907,6 +2914,10 @@ class DockerSecurityModeTest(unittest.TestCase):
             "/tmp/probe_proc7/sys/net/ipv4/ip_forward",
             "/tmp/probe_proc7/sysrq-trigger",
             "/tmp/probe_proc7/kcore",
+            "/tmp/probe_sbx/proc/sys/kernel/core_pattern",
+            "/tmp/probe_sbx/proc/sysrq-trigger",
+            "/tmp/probe_sbx/proc/irq/0/smp_affinity",
+            "/tmp/probe_sbx/proc/kmsg",
             "/tmp/probe_sbx/sys/power/state",
         ):
             self.assertTrue(
@@ -2916,7 +2927,9 @@ class DockerSecurityModeTest(unittest.TestCase):
         for allowed_path in (
             "/tmp/probe_proc7/sys/net/ipv4/ping_group_range",
             "/tmp/probe_proc7/sys/kernel/shmmax",
+            "/tmp/probe_sbx/proc/sys/net/ipv4/ping_group_range",
             "/workdir/src/pkg/sys/foo.txt",
+            "/workdir/src/pkg/proc/foo.txt",
             "/usr/include/sys/types.h",
         ):
             self.assertFalse(

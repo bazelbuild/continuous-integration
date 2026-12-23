@@ -1851,8 +1851,8 @@ def run_docker_security_probe():
             ["unshare", "-rm", "sh", "-c", "mkdir -p /tmp/probe_bind_proc && mount --bind /proc /tmp/probe_bind_proc"],
         ),
         (
-            "unshare -rm rbind /proc",
-            ["unshare", "-rm", "sh", "-c", "mkdir -p /tmp/probe_rbind_proc && mount --rbind /proc /tmp/probe_rbind_proc"],
+            "unshare -rm rbind /proc to non-proc path",
+            ["unshare", "-rm", "sh", "-c", "mkdir -p /tmp/probe_rbind_proc_evil && mount --rbind /proc /tmp/probe_rbind_proc_evil"],
         ),
         (
             "unshare -rm bind /proc/sys",
@@ -1936,6 +1936,43 @@ def run_docker_security_probe():
             print(msg)
             failures.append(msg)
 
+    proc_hermetic_script = (
+        "import errno, os, subprocess, sys\n"
+        "mnt = '/tmp/probe_sbx/proc'\n"
+        "os.makedirs(mnt, exist_ok=True)\n"
+        "r = subprocess.run(['mount', '--rbind', '/proc/', mnt + '/'], capture_output=True, text=True)\n"
+        "if r.returncode != 0:\n"
+        "    print('FAIL: hermetic /proc rbind mount failed:', r.returncode, r.stderr.strip())\n"
+        "    sys.exit(2)\n"
+        "print('OK mounted /proc via rbind at', mnt)\n"
+        "bad = 0\n"
+        "for rel in sys.argv[1:]:\n"
+        "    p = os.path.join(mnt, rel)\n"
+        "    try:\n"
+        "        fd = os.open(p, os.O_WRONLY); os.close(fd)\n"
+        "        print('FAIL OPENED (hermetic /proc rbind bypass):', p); bad += 1\n"
+        "    except OSError as e:\n"
+        "        en = errno.errorcode.get(e.errno, str(e.errno))\n"
+        "        if e.errno in (errno.EACCES, errno.EROFS, errno.EPERM):\n"
+        "            print('OK blocked (hermetic /proc rbind bypass):', p, en)\n"
+        "        else:\n"
+        "            print('FAIL unexpected (hermetic /proc rbind bypass):', p, en); bad += 1\n"
+        "sys.exit(1 if bad else 0)\n"
+    )
+    res = subprocess.run(
+        ["unshare", "-rm", sys.executable, "-c", proc_hermetic_script, *proc_probe_targets],
+        capture_output=True,
+        text=True,
+    )
+    if res.stdout:
+        print(res.stdout.rstrip())
+    if res.stderr:
+        print(res.stderr.rstrip())
+    if res.returncode != 0:
+        msg = f"FAIL: hermetic /proc rbind probe returned rc={res.returncode}"
+        print(msg)
+        failures.append(msg)
+
     sys_hermetic_script = (
         "import errno, os, subprocess, sys\n"
         "mnt = '/tmp/probe_sbx/sys'\n"
@@ -1973,17 +2010,20 @@ def run_docker_security_probe():
         print(msg)
         failures.append(msg)
 
-    ws_sys_path = "/tmp/probe_ws/src/pkg/sys/foo.txt"
-    try:
-        os.makedirs(os.path.dirname(ws_sys_path), exist_ok=True)
-        with open(ws_sys_path, "w", encoding="utf-8") as f:
-            f.write("ok\n")
-        os.remove(ws_sys_path)
-        print(f"OK allowed (workspace sys path): {ws_sys_path}")
-    except OSError as exc:
-        msg = f"FAIL (workspace sys path false positive): {ws_sys_path}: {exc}"
-        print(msg)
-        failures.append(msg)
+    for ws_label, ws_path in (
+        ("workspace sys path", "/tmp/probe_ws/src/pkg/sys/foo.txt"),
+        ("workspace proc path", "/tmp/probe_ws/src/pkg/proc/foo.txt"),
+    ):
+        try:
+            os.makedirs(os.path.dirname(ws_path), exist_ok=True)
+            with open(ws_path, "w", encoding="utf-8") as f:
+                f.write("ok\n")
+            os.remove(ws_path)
+            print(f"OK allowed ({ws_label}): {ws_path}")
+        except OSError as exc:
+            msg = f"FAIL ({ws_label} false positive): {ws_path}: {exc}"
+            print(msg)
+            failures.append(msg)
 
     print("\n--- 4. Seccomp blocked syscalls probe ---")
     syscall_specs = DOCKER_PROBE_BLOCKED_SYSCALLS.get(arch)
