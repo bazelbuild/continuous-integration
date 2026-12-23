@@ -2947,6 +2947,105 @@ class DockerSecurityModeTest(unittest.TestCase):
         self.assertEqual(info_cmd[-1], "info")
         self.assertNotIn("--lockfile_mode=off", info_cmd)
 
+    def test_probe_steps_preserved_with_ci_skip_tasks(self):
+        configs = {
+            "tasks": {
+                "smoke_test_config_01": {"platform": "ubuntu2404", "build_targets": ["//..."]},
+                "smoke_test_config_10": {"platform": "macos", "build_targets": ["//..."]},
+                "smoke_test_config_11": {"platform": "windows", "build_targets": ["//..."]},
+            }
+        }
+        captured = []
+        env = {
+            "BUILDKITE_ORGANIZATION_SLUG": "bazel-testing",
+            "BAZELCI_DOCKER_SECURITY_MODE": "enforce",
+            "BAZELCI_DOCKER_SECURITY_PROBE": "1",
+            "CI_SKIP_TASKS": "smoke_test_config_10,smoke_test_config_11",
+        }
+        with mock.patch.object(bazelci, "THIS_IS_TESTING", True), mock.patch.dict(
+            os.environ, env, clear=False
+        ), mock.patch.object(bazelci, "create_initial_steps", return_value=[]), mock.patch.object(
+            bazelci, "is_downstream_pipeline", return_value=False
+        ), mock.patch.object(
+            bazelci, "print_pipeline_steps", side_effect=lambda steps, **kwargs: captured.append(steps)
+        ):
+            bazelci.print_project_pipeline(
+                configs=configs,
+                project_name="Smoke Test",
+                http_config=None,
+                file_config="smoke_test/smoke_test.yml",
+                git_repository="https://github.com/bazelbuild/continuous-integration.git",
+            )
+        probe_steps = [
+            s
+            for s in captured[0]
+            if isinstance(s, dict) and "Docker Security Probe" in s.get("label", "")
+        ]
+        self.assertEqual(len(probe_steps), 2)
+
+    def test_no_remote_cache_accept_testing_only_and_protected(self):
+        # Ignored in production even when env var is set.
+        with mock.patch.object(bazelci, "THIS_IS_TESTING", False), mock.patch.dict(
+            os.environ, {bazelci.NO_REMOTE_CACHE_ACCEPT_ENV_VAR: "1"}, clear=False
+        ), mock.patch.object(bazelci, "common_build_flags", return_value=[]), mock.patch.object(
+            bazelci, "local_run_only", return_value=False
+        ), mock.patch.object(
+            bazelci,
+            "remote_caching_flags",
+            side_effect=lambda platform, accept_cached=True: (
+                ["--remote_cache=x"] if accept_cached else ["--remote_cache=x", "--noremote_accept_cached"]
+            ),
+        ):
+            flags = bazelci.compute_flags("ubuntu2404", [], None, "bazel", enable_remote_cache=True)
+        self.assertNotIn("--noremote_accept_cached", flags)
+
+        # In bazel-testing with BAZELCI_NO_REMOTE_CACHE_ACCEPT=1, disables remote cache reads
+        # and places --noremote_accept_cached after project flags without duplicates.
+        with mock.patch.object(bazelci, "THIS_IS_TESTING", True), mock.patch.dict(
+            os.environ, {bazelci.NO_REMOTE_CACHE_ACCEPT_ENV_VAR: "1"}, clear=False
+        ), mock.patch.object(bazelci, "common_build_flags", return_value=[]), mock.patch.object(
+            bazelci, "local_run_only", return_value=False
+        ), mock.patch.object(
+            bazelci,
+            "remote_caching_flags",
+            side_effect=lambda platform, accept_cached=True: (
+                ["--remote_cache=x"] if accept_cached else ["--remote_cache=x", "--noremote_accept_cached"]
+            ),
+        ):
+            flags = bazelci.compute_flags(
+                "ubuntu2404",
+                ["--remote_accept_cached=true"],
+                None,
+                "bazel",
+                enable_remote_cache=True,
+            )
+            custom_remote_flags = bazelci.compute_flags(
+                "ubuntu2404",
+                ["--remote_cache=https://example.invalid/cache"],
+                None,
+                "bazel",
+                enable_remote_cache=True,
+            )
+        self.assertEqual(flags.count("--noremote_accept_cached"), 1)
+        self.assertEqual(flags[-1], "--noremote_accept_cached")
+        self.assertEqual(custom_remote_flags[-1], "--noremote_accept_cached")
+
+        # Cannot be set or overridden by a presubmit task's environment block.
+        env_clean = {
+            k: v for k, v in os.environ.items() if k != bazelci.NO_REMOTE_CACHE_ACCEPT_ENV_VAR
+        }
+        with mock.patch.dict(os.environ, env_clean, clear=True), mock.patch.object(
+            bazelci, "eprint"
+        ):
+            bazelci.apply_task_environment(
+                {
+                    bazelci.NO_REMOTE_CACHE_ACCEPT_ENV_VAR: "1",
+                    bazelci.NO_REMOTE_CACHE_ACCEPT_ENV_VAR.lower(): "true",
+                }
+            )
+            self.assertNotIn(bazelci.NO_REMOTE_CACHE_ACCEPT_ENV_VAR, os.environ)
+            self.assertNotIn(bazelci.NO_REMOTE_CACHE_ACCEPT_ENV_VAR.lower(), os.environ)
+
 
 class DownstreamSkipTasksTest(unittest.TestCase):
     _BINARY_TASKS = {

@@ -1597,15 +1597,18 @@ PROTECTED_ENV_VAR_PREFIXES = ("BUILDKITE_",)
 # BAZELCI_GITHUB_REF selects the ref used to fetch the CI scripts.
 # BAZELCI_DOCKER_SECURITY_MODE opts testing pipelines into unprivileged Docker testing.
 # BAZELCI_DOCKER_SECURITY_PROBE opts testing pipelines into running root container security probes.
+# BAZELCI_NO_REMOTE_CACHE_ACCEPT forces --noremote_accept_cached in bazel-testing runs.
 PROTECTED_ENV_VARS = (
     "BAZELCI_GITHUB_REF",
     "BAZELCI_REQUIRE_PR_SECURITY_SCAN",
     "BAZELCI_DOCKER_SECURITY_MODE",
     "BAZELCI_DOCKER_SECURITY_PROBE",
+    "BAZELCI_NO_REMOTE_CACHE_ACCEPT",
 )
 
 DOCKER_SECURITY_MODE_ENV_VAR = "BAZELCI_DOCKER_SECURITY_MODE"
 DOCKER_SECURITY_PROBE_ENV_VAR = "BAZELCI_DOCKER_SECURITY_PROBE"
+NO_REMOTE_CACHE_ACCEPT_ENV_VAR = "BAZELCI_NO_REMOTE_CACHE_ACCEPT"
 DOCKER_SECURITY_OPTS_BY_MODE = {
     "logonly": [
         "seccomp=/etc/docker/seccomp/docker-default-log-only.json",
@@ -1643,6 +1646,11 @@ def get_docker_security_opts():
 def is_docker_security_probe_enabled():
     """Returns True only in bazel-testing when BAZELCI_DOCKER_SECURITY_PROBE is truthy."""
     return THIS_IS_TESTING and is_trueish(os.environ.get(DOCKER_SECURITY_PROBE_ENV_VAR))
+
+
+def is_no_remote_cache_accept_enabled():
+    """Returns True only in bazel-testing when BAZELCI_NO_REMOTE_CACHE_ACCEPT is truthy."""
+    return THIS_IS_TESTING and is_trueish(os.environ.get(NO_REMOTE_CACHE_ACCEPT_ENV_VAR))
 
 
 def create_docker_security_probe_steps():
@@ -3080,16 +3088,22 @@ def get_output_base(bazel_binary):
 
 def compute_flags(platform, flags, bep_file, bazel_binary, enable_remote_cache=False):
     aggregated_flags = common_build_flags(bep_file, platform)
+    no_remote_cache_accept = is_no_remote_cache_accept_enabled()
+    accept_cached = enable_remote_cache and not no_remote_cache_accept
 
     if not local_run_only():
         if not remote_enabled(flags):
             if platform.startswith("rbe_"):
-                aggregated_flags += rbe_flags(flags, accept_cached=enable_remote_cache)
+                aggregated_flags += rbe_flags(flags, accept_cached=accept_cached)
             else:
                 aggregated_flags += remote_caching_flags(
-                    platform, accept_cached=enable_remote_cache
+                    platform, accept_cached=accept_cached
                 )
     aggregated_flags += flags
+    if no_remote_cache_accept:
+        # Place --noremote_accept_cached after project flags so nothing overrides it.
+        aggregated_flags = [f for f in aggregated_flags if f != "--noremote_accept_cached"]
+        aggregated_flags.append("--noremote_accept_cached")
 
     for i, flag in enumerate(aggregated_flags):
         if "$HOME" in flag:
@@ -4422,6 +4436,14 @@ def print_project_pipeline(
                 ],
                 platform=DEFAULT_PLATFORM,
             )
+        )
+
+    if THIS_IS_TESTING:
+        eprint(
+            "Testing security env: "
+            f"{DOCKER_SECURITY_MODE_ENV_VAR}={os.environ.get(DOCKER_SECURITY_MODE_ENV_VAR, '')!r}, "
+            f"{DOCKER_SECURITY_PROBE_ENV_VAR}={os.environ.get(DOCKER_SECURITY_PROBE_ENV_VAR, '')!r}, "
+            f"{NO_REMOTE_CACHE_ACCEPT_ENV_VAR}={os.environ.get(NO_REMOTE_CACHE_ACCEPT_ENV_VAR, '')!r}"
         )
 
     if is_docker_security_probe_enabled() and not is_downstream_pipeline():

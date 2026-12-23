@@ -205,6 +205,25 @@ class AddPresubmitJobsSkipTasksTest(unittest.TestCase):
 
         self.assertEqual(len(steps), len(self._TASK_CONFIGS))
 
+    def test_bcr_runner_honors_no_remote_cache_accept_in_testing(self):
+        with mock.patch.object(code_under_test.bazelci, "THIS_IS_TESTING", True), mock.patch.dict(
+            os.environ, {"BAZELCI_NO_REMOTE_CACHE_ACCEPT": "1"}, clear=False
+        ), mock.patch.object(
+            code_under_test.bazelci, "common_build_flags", return_value=[]
+        ), mock.patch.object(
+            code_under_test.bazelci, "local_run_only", return_value=False
+        ), mock.patch.object(
+            code_under_test.bazelci,
+            "remote_caching_flags",
+            side_effect=lambda platform, accept_cached=True: (
+                ["--remote_cache=x"] if accept_cached else ["--remote_cache=x", "--noremote_accept_cached"]
+            ),
+        ):
+            flags = code_under_test.bazelci.compute_flags(
+                "ubuntu2404", [], None, "bazel", enable_remote_cache=True
+            )
+        self.assertEqual(flags[-1], "--noremote_accept_cached")
+
 
 if __name__ == "__main__":
     unittest.main()
