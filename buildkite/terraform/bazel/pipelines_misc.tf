@@ -290,7 +290,9 @@ resource "buildkite_pipeline" "buildfarm-farmer" {
   repository     = "https://github.com/buildfarm/buildfarm.git"
   default_branch = "main"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {},
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    },
     steps = {
       commands = [
         "ci_dir=$(mktemp -d); export ci_dir",
