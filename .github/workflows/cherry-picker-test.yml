@@ -1,0 +1,36 @@
+name: Cherry Picker Unit Tests
+
+on:
+  pull_request:
+    paths:
+      - 'actions/cherry_picker/**'
+      - '.github/workflows/cherry-picker-test.yml'
+  push:
+    branches:
+      - master
+    paths:
+      - 'actions/cherry_picker/**'
+      - '.github/workflows/cherry-picker-test.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        with:
+          egress-policy: audit
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run functions_test.py
+        run: python3 -B actions/cherry_picker/functions_test.py -v
