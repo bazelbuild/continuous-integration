@@ -9,13 +9,27 @@ steps:
       docker#v3.8.0:
         always-pull: true
         environment:
-          - ANDROID_HOME
-          - ANDROID_NDK_HOME
-          - BUILDKITE_ARTIFACT_UPLOAD_DESTINATION
+          - BAZELCI_GITHUB_REF
+          - BAZELCI_LOCAL_RUN
+          - BAZELCI_REQUIRE_PR_SECURITY_SCAN
+          - BUILDKITE_AGENT_ENDPOINT
+          - BUILDKITE_BRANCH
+          - BUILDKITE_BUILD_CREATOR
+          - BUILDKITE_COMMIT
+          - BUILDKITE_ORGANIZATION_SLUG
+          - BUILDKITE_PIPELINE_DEFAULT_BRANCH
+          - BUILDKITE_PIPELINE_SLUG
+          - BUILDKITE_PULL_REQUEST
+          - BUILDKITE_PULL_REQUEST_BASE_BRANCH
+          - BUILDKITE_PULL_REQUEST_LABELS
+          - BUILDKITE_PULL_REQUEST_REPO
+          - BUILDKITE_REPO
+          - CI_SKIP_TASKS
+          - DISABLE_MODIFIED_FILES_DETECTION
         image: gcr.io/bazel-public/ubuntu2404@sha256:03d719907b8464043884cfcc483c37c4eb0458a06e02b486b1e5f614c9aa6a5c
         network: host
         privileged: true
-        propagate-environment: true
+        propagate-environment: false
         propagate-uid-gid: true
         shell: ["/bin/bash", "-e", "-c"]
         volumes:

@@ -6,16 +6,13 @@ steps:
     agents:
       - "queue=default"
     plugins:
-      docker#v3.8.0:
+      docker#v3.8.0: &docker_defaults
         always-pull: true
-        environment:
-          - ANDROID_HOME
-          - ANDROID_NDK_HOME
-          - BUILDKITE_ARTIFACT_UPLOAD_DESTINATION
+        environment: []
         image: gcr.io/bazel-public/rockylinux8-releaser@sha256:92f0f19f627f821cecbc373579e8876284fab87f312d5ac15fc79738377e35a7
         network: host
         privileged: true
-        propagate-environment: true
+        propagate-environment: false
         propagate-uid-gid: true
         shell: ["/bin/bash", "-e", "-c"]
         volumes:
@@ -35,25 +32,10 @@ steps:
       - "queue=arm64"
     plugins:
       docker#v3.8.0:
-        always-pull: true
+        <<: *docker_defaults
         environment:
-          - ANDROID_HOME
-          - ANDROID_NDK_HOME
-          - BUILDKITE_ARTIFACT_UPLOAD_DESTINATION
+          - GOOGLE_APPLICATION_CREDENTIALS
         image: gcr.io/bazel-public/rockylinux8-releaser@sha256:5ed2d3cc305830ca8edfcd225e7b7751707fd1842ffb0586565760d275e59af7
-        network: host
-        privileged: true
-        propagate-environment: true
-        propagate-uid-gid: true
-        shell: ["/bin/bash", "-e", "-c"]
-        volumes:
-          - "/etc/group:/etc/group:ro"
-          - "/etc/passwd:/etc/passwd:ro"
-          - "/etc/shadow:/etc/shadow:ro"
-          - "/opt/android-ndk-r15c:/opt/android-ndk-r15c:ro"
-          - "/opt/android-sdk-linux:/opt/android-sdk-linux:ro"
-          - "/var/lib/buildkite-agent:/var/lib/buildkite-agent"
-          - "/var/lib/gitmirrors:/var/lib/gitmirrors:ro"
 
   - command: "powershell -Command \"bazel --ignore_all_rc_files version ; if (\\$LastExitCode -ne 0) { exit 1 } ; sh ./src/upload_all_java_tools.sh ; if (\\$LastExitCode -ne 0) { exit 1 } ;\""
     label: ":windows:"

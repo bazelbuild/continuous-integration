@@ -22,8 +22,9 @@ steps:
         privileged: true
         always-pull: true
         environment:
-          - ANDROID_HOME
-          - ANDROID_NDK_HOME
-          - BUILDKITE_ARTIFACT_UPLOAD_DESTINATION
+          - BUILDKITE_AGENT_ENDPOINT
+          - BUILDKITE_BUILD_NUMBER
+          - BUILDKITE_ORGANIZATION_SLUG
+          - BUILDKITE_REPO
         propagate-uid-gid: true
-        propagate-environment: true
+        propagate-environment: false

@@ -12,13 +12,12 @@ steps:
       docker#v3.8.0:
         always-pull: true
         environment:
-          - ANDROID_HOME
-          - ANDROID_NDK_HOME
+          - BUILDKITE_AGENT_ENDPOINT
           - BUILDKITE_ARTIFACT_UPLOAD_DESTINATION
         image: gcr.io/bazel-public/ubuntu2404@sha256:03d719907b8464043884cfcc483c37c4eb0458a06e02b486b1e5f614c9aa6a5c
         network: host
         privileged: true
-        propagate-environment: true
+        propagate-environment: false
         propagate-uid-gid: true
         shell: ["/bin/bash", "-e", "-c"]
         volumes:
