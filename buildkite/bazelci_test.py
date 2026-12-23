@@ -2879,9 +2879,11 @@ class UnprivilegedDockerTest(unittest.TestCase):
             content = f.read()
         self.assertIn("mount fstype=proc options=(rw, nosuid, nodev, noexec),", content)
         self.assertNotIn("audit deny mount /proc -> /**,", content)
+        self.assertNotIn("audit deny mount options=(rw, rbind) {/proc,/proc/} -> /**,", content)
         self.assertIn("audit deny mount options=(rw, bind) {/proc,/proc/} -> /**,", content)
-        self.assertIn("audit deny mount options=(rw, rbind) {/proc,/proc/} -> /**,", content)
         self.assertIn("audit deny mount /proc/?** -> /**,", content)
+        self.assertIn("mount options=(rw, rbind) {/proc,/proc/} -> /**/proc/,", content)
+        self.assertIn("mount options=(ro, rbind) {/proc,/proc/} -> /**/proc/,", content)
 
         def aare_to_regex(pattern):
             out = ["^"]
@@ -2951,13 +2953,19 @@ class UnprivilegedDockerTest(unittest.TestCase):
             "/tmp/probe_proc/sys/net/ipv4/ip_forward",
             "/tmp/probe_proc/sysrq-trigger",
             "/tmp/probe_proc/kcore",
+            "/tmp/probe_sbx/proc/sys/kernel/core_pattern",
+            "/tmp/probe_sbx/proc/sysrq-trigger",
+            "/tmp/probe_sbx/proc/irq/0/smp_affinity",
+            "/tmp/probe_sbx/proc/kmsg",
             "/tmp/probe_sbx/sys/power/state",
         ):
             self.assertTrue(any(r.match(denied_path) for r in mirror_deny_res), denied_path)
         for allowed_path in (
             "/tmp/probe_proc/sys/net/ipv4/ping_group_range",
             "/tmp/probe_proc/sys/kernel/shmmax",
+            "/tmp/probe_sbx/proc/sys/net/ipv4/ping_group_range",
             "/workdir/src/pkg/sys/foo.txt",
+            "/workdir/src/pkg/proc/foo.txt",
             "/usr/include/sys/types.h",
         ):
             self.assertFalse(any(r.match(allowed_path) for r in mirror_deny_res), allowed_path)
