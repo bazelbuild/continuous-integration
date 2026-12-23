@@ -3,19 +3,24 @@
 set -euxo pipefail
 
 # Get all the Buildkite agent tokens.
+# Run in a subshell with command tracing disabled, matching
+# buildkite/startup-docker-pdssd.sh.
 mkdir -p /etc/buildkite-agent-metrics
-cat > /etc/buildkite-agent-metrics/trusted <<EOF
+(
+  set +x
+  cat > /etc/buildkite-agent-metrics/trusted <<EOF
 BUILDKITE_AGENT_TOKEN=$(gcloud secrets versions access latest --secret="bazel-trusted-buildkite-agent-token" --project bazel-public)
 GCP_PROJECT=bazel-public
 EOF
-cat > /etc/buildkite-agent-metrics/testing <<EOF
+  cat > /etc/buildkite-agent-metrics/testing <<EOF
 BUILDKITE_AGENT_TOKEN=$(gcloud secrets versions access latest --secret="bazel-testing-buildkite-agent-token" --project bazel-untrusted)
 GCP_PROJECT=bazel-untrusted
 EOF
-cat > /etc/buildkite-agent-metrics/untrusted <<EOF
+  cat > /etc/buildkite-agent-metrics/untrusted <<EOF
 BUILDKITE_AGENT_TOKEN=$(gcloud secrets versions access latest --secret="bazel-buildkite-agent-token" --project bazel-untrusted)
 GCP_PROJECT=bazel-untrusted
 EOF
+)
 
 # Download the latest buildkite-agent-metrics release.
 curl -fsSL -o /usr/local/bin/buildkite-agent-metrics \
