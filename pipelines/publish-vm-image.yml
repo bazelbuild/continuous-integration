@@ -15,7 +15,7 @@ steps:
     agents:
       - "queue=default"
     plugins:
-      - docker#v3.8.0: &docker_defaults
+      - docker#v3.14.0: &docker_defaults
           always-pull: true
           environment:
             - "BAZEL_REFRESH_VM_IMAGE"
@@ -45,7 +45,7 @@ steps:
     agents:
       - "queue=default"
     plugins:
-      - docker#v3.8.0:
+      - docker#v3.14.0:
           <<: *docker_defaults
           environment: []
 
@@ -59,7 +59,7 @@ steps:
     agents:
       - "queue=default"
     plugins:
-      - docker#v3.8.0:
+      - docker#v3.14.0:
           <<: *docker_defaults
           environment:
             - "BAZEL_TEST_VM_NAMES=${BAZEL_TEST_VM_NAMES}"
@@ -81,7 +81,7 @@ steps:
     agents:
       - "queue=default"
     plugins:
-      - docker#v3.8.0:
+      - docker#v3.14.0:
           <<: *docker_defaults
           environment:
             - "BUILDKITE"
@@ -97,7 +97,7 @@ steps:
     agents:
       - "queue=default"
     plugins:
-      - docker#v3.8.0:
+      - docker#v3.14.0:
           <<: *docker_defaults
           environment: []
 
@@ -112,7 +112,7 @@ steps:
     agents:
       - "queue=default"
     plugins:
-      - docker#v3.8.0:
+      - docker#v3.14.0:
           <<: *docker_defaults
           environment:
             - "BAZEL_PROD_INSTANCE_GROUPS=${BAZEL_PROD_INSTANCE_GROUPS}"

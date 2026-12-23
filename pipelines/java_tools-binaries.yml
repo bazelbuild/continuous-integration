@@ -6,7 +6,7 @@ steps:
     agents:
       - "queue=default"
     plugins:
-      docker#v3.8.0: &docker_defaults
+      docker#v3.14.0: &docker_defaults
         always-pull: true
         environment: []
         image: gcr.io/bazel-public/rockylinux8-releaser@sha256:92f0f19f627f821cecbc373579e8876284fab87f312d5ac15fc79738377e35a7
@@ -31,7 +31,7 @@ steps:
     agents:
       - "queue=arm64"
     plugins:
-      docker#v3.8.0:
+      docker#v3.14.0:
         <<: *docker_defaults
         environment:
           - GOOGLE_APPLICATION_CREDENTIALS

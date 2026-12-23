@@ -20,7 +20,7 @@ steps:
     agents:
       - "queue=default"
     plugins:
-      - docker#v3.8.0:
+      - docker#v3.14.0:
           always-pull: true
           environment: ${jsonencode(sort(distinct(concat(jsondecode(file("../docker_env_allowlist.json")), [
             "BAZEL_PROD_INSTANCE_GROUPS",

@@ -20,7 +20,7 @@ steps:
     agents:
       - "queue=default"
     plugins:
-      - docker#v3.8.0:
+      - docker#v3.14.0:
           always-pull: true
           environment: ${jsonencode(jsondecode(file("../docker_env_allowlist.json")))}
           image: "${try(steps.image, "gcr.io/bazel-public/ubuntu2404@sha256:03d719907b8464043884cfcc483c37c4eb0458a06e02b486b1e5f614c9aa6a5c")}"

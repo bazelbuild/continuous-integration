@@ -1,0 +1,123 @@
+# Enforcing AppArmor profile for unprivileged Docker CI jobs.
+# Based on Docker's docker-default (github.com/moby/profiles apparmor template),
+# replacing "deny mount," with the mount operations used by Bazel's linux-sandbox
+# (both regular and hermetic modes) and allowing writes to
+# /proc/sys/net/ipv4/ping_group_range (written inside a private netns by
+# linux-sandbox).
+#
+# Hermetic linux-sandbox mounts proc at <sandbox>/proc/ and sysfs (or bind-mounts
+# /sys) at <sandbox>/sys/. To prevent container root from bypassing @{PROC}/sys
+# denies via a fresh proc mount at an arbitrary path, procfs sysctl denies and
+# proc magic-file denies are mirrored with /**/sys/<procfs-subtree>/... and
+# /**/{sysrq-trigger,kcore}, scoped to procfs/sysfs subtree names so normal
+# workspace paths like /workdir/.../sys/foo or /usr/include/sys/types.h remain
+# writable. All deny rules use "audit deny" so blocked attempts are logged.
+#
+# On Ubuntu 24.04+ hosts (kernel.apparmor_restrict_unprivileged_userns=1), uncomment "userns,".
+
+abi <abi/3.0>,
+#include <tunables/global>
+
+profile bazel-ci-sandbox flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  network,
+  audit deny network ax25,
+  audit deny network ipx,
+  audit deny network appletalk,
+  audit deny network netrom,
+  audit deny network rose,
+  audit deny network econet,
+  audit deny network atmsvc,
+  audit deny network irda,
+  audit deny network wanpipe,
+  audit deny network isdn,
+  audit deny network caif,
+  audit deny network alg,
+  audit deny network vsock,
+  capability,
+  file,
+  umount,
+  # userns,
+
+  # /proc protections (at /proc).
+  audit deny @{PROC}/* w,
+  audit deny @{PROC}/{[^1-9/],[^1-9/][^0-9/],[^1-9s/][^0-9y/][^0-9s/],[^1-9/][^0-9/][^0-9/][^0-9/]*}/** w,
+  # Deny /proc/sys/** writes except kernel/shm* (Docker default) and
+  # net/ipv4/ping_group_range (Bazel linux-sandbox private netns ping setup).
+  audit deny @{PROC}/sys/[^kn]** w,
+  audit deny @{PROC}/sys/{k,k[^e]**,ke,ke[^r]**,ker,ker[^n]**,kern,kern[^e]**,kerne,kerne[^l]**,kernel,kernel[^/]**} w,
+  audit deny @{PROC}/sys/kernel/{?,??,[^s]**,s[^h]**,sh[^m]**} w,
+  audit deny @{PROC}/sys/{n,n[^e]**,ne,ne[^t]**,net,net[^/]**} w,
+  audit deny @{PROC}/sys/net/{[^i]**,i,i[^p]**,ip,ip[^v]**,ipv,ipv[^4]**,ipv4,ipv4[^/]**} w,
+  audit deny @{PROC}/sys/net/ipv4/{[^p]**,p,p[^i]**,pi,pi[^n]**,pin,pin[^g]**,ping,ping[^_]**,ping_,ping_[^g]**,ping_g,ping_g[^r]**,ping_gr,ping_gr[^o]**,ping_gro,ping_gro[^u]**,ping_grou,ping_grou[^p]**,ping_group,ping_group[^_]**,ping_group_,ping_group_[^r]**,ping_group_r,ping_group_r[^a]**,ping_group_ra,ping_group_ra[^n]**,ping_group_ran,ping_group_ran[^g]**,ping_group_rang,ping_group_rang[^e]**,ping_group_range?**,ping_group_range/**} w,
+  audit deny @{PROC}/sysrq-trigger rwklx,
+  audit deny @{PROC}/kcore rwklx,
+
+  # Mirror procfs sysctl and magic-file denies at ANY mount point (closes the
+  # bypass where root mounts a fresh proc at <anywhere> and opens <anywhere>/sys/...).
+  # Scoped to procfs-specific subtrees so normal workspace .../sys/foo paths work.
+  audit deny /**/sys/kernel/{?,??,[^s]**,s[^h]**,sh[^m]**} w,
+  audit deny /**/sys/{vm,fs,dev,debug,abi,user,crypto,sunrpc}/** w,
+  audit deny /**/sys/net/{[^i]**,i,i[^p]**,ip,ip[^v]**,ipv,ipv[^4]**,ipv4,ipv4[^/]**} w,
+  audit deny /**/sys/net/ipv4/{[^p]**,p,p[^i]**,pi,pi[^n]**,pin,pin[^g]**,ping,ping[^_]**,ping_,ping_[^g]**,ping_g,ping_g[^r]**,ping_gr,ping_gr[^o]**,ping_gro,ping_gro[^u]**,ping_grou,ping_grou[^p]**,ping_group,ping_group[^_]**,ping_group_,ping_group_[^r]**,ping_group_r,ping_group_r[^a]**,ping_group_ra,ping_group_ra[^n]**,ping_group_ran,ping_group_ran[^g]**,ping_group_rang,ping_group_rang[^e]**,ping_group_range?**,ping_group_range/**} w,
+  audit deny /**/sysrq-trigger rwklx,
+  audit deny /**/kcore rwklx,
+  audit deny /**/proc/{acpi,bus,driver,irq}/** w,
+  audit deny /**/proc/{kmsg,mtrr} rwklx,
+
+  # Bazel linux-sandbox mounts (inside its own user + mount namespace).
+  mount options=(rw, rprivate) -> /,
+  # Regular (/proc/) and hermetic (<sandbox>/proc/) mount proc with nosuid,nodev,noexec.
+  # Bazel 7.x passes srcname="/proc" while Bazel 8+ passes srcname="proc"; both are
+  # allowed here while non-proc bind mounts of /proc are denied below.
+  mount fstype=proc options=(rw, nosuid, nodev, noexec),
+  # Both regular (/sys/) and hermetic (<sandbox>/sys/) mount ro sysfs onto a sys/ target.
+  mount fstype=sysfs options=(ro, nosuid, nodev, noexec) -> {/sys/,/**/sys/},
+  mount fstype=tmpfs,
+  # Prevent non-recursive bind mounts of /proc anywhere, or mounting any subdirectory
+  # under /proc or /sys anywhere. Explicit bind options on {/proc,/proc/} ensure
+  # fstype=proc with srcname="/proc" (Bazel 7.x) and hermetic rbind -> /**/proc/
+  # (below) are not overridden by an unqualified deny.
+  audit deny mount options=(rw, bind) {/proc,/proc/} -> /**,
+  audit deny mount options=(ro, bind) {/proc,/proc/} -> /**,
+  audit deny mount options=(rw, bind, nosuid) {/proc,/proc/} -> /**,
+  audit deny mount /proc/?** -> /**,
+  audit deny mount /sys/?** -> /**,
+  # Bind mounts (excluding /proc and /sys as source so /proc can only be recursively
+  # bound onto /**/proc/ and /sys can only be recursively bound onto /**/sys/).
+  mount options=(rw, bind) /{[^ps]**,p,p[^r]**,pr,pr[^o]**,pro,pro[^c]**,proc[^/]**,s,s[^y]**,sy,sy[^s]**,sys[^/]**} -> /**,
+  mount options=(rw, rbind) /{[^ps]**,p,p[^r]**,pr,pr[^o]**,pro,pro[^c]**,proc[^/]**,s,s[^y]**,sy,sy[^s]**,sys[^/]**} -> /**,
+  mount options=(ro, rbind) /{[^ps]**,p,p[^r]**,pr,pr[^o]**,pro,pro[^c]**,proc[^/]**,s,s[^y]**,sy,sy[^s]**,sys[^/]**} -> /**,
+  mount options=(rw, bind, nosuid) /{[^ps]**,p,p[^r]**,pr,pr[^o]**,pro,pro[^c]**,proc[^/]**,s,s[^y]**,sy,sy[^s]**,sys[^/]**} -> /**,
+  # Hermetic linux-sandbox bind-mounts /proc onto <sandbox>/proc/ (via --sandbox_add_mount_pair=/proc/)
+  # and /sys onto <sandbox>/sys/ (without netns or via --sandbox_add_mount_pair=/sys/).
+  mount options=(rw, rbind) {/proc,/proc/} -> /**/proc/,
+  mount options=(ro, rbind) {/proc,/proc/} -> /**/proc/,
+  mount options=(rw, rbind) {/sys,/sys/} -> /**/sys/,
+  mount options=(ro, rbind) {/sys,/sys/} -> /**/sys/,
+  # Remounts (both ro and rw): linux-sandbox preserves existing filesystem flags
+  # (nodev, noexec, nosuid, noatime, nodiratime, relatime) across every mountpoint.
+  remount options in (ro, rw, bind, nosuid, nodev, noexec, noatime, nodiratime, relatime) {/,/**},
+  pivot_root,
+
+  # /sys protections (at /sys and at any /**/sys/ mounted by hermetic sandbox).
+  audit deny /sys/[^f]*/** wklx,
+  audit deny /sys/f[^s]*/** wklx,
+  audit deny /sys/fs/[^c]*/** wklx,
+  audit deny /sys/fs/c[^g]*/** wklx,
+  audit deny /sys/fs/cg[^r]*/** wklx,
+  audit deny /sys/firmware/** rwklx,
+  audit deny /sys/devices/virtual/powercap/** rwklx,
+  audit deny /sys/kernel/security/** rwklx,
+  audit deny /**/sys/firmware/** rwklx,
+  audit deny /**/sys/devices/virtual/powercap/** rwklx,
+  audit deny /**/sys/kernel/security/** rwklx,
+  audit deny /**/sys/{block,bus,class,devices,hypervisor,module,power}/** wklx,
+
+  signal (receive) peer=unconfined,
+  signal (receive) peer=runc,
+  signal (receive) peer=crun,
+  signal (send,receive) peer=bazel-ci-sandbox,
+  ptrace (trace,tracedby,read,readby) peer=bazel-ci-sandbox,
+}

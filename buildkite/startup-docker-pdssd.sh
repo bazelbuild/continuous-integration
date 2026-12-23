@@ -51,6 +51,25 @@ case $(hostname -f) in
     esac
 esac
 
+### Install Docker seccomp and AppArmor profiles if provided via instance metadata.
+# Profiles are installed on all Linux Docker VMs at boot, and take effect only
+# when a job passes matching --security-opt flags.
+METADATA_BASE="http://metadata.google.internal/computeMetadata/v1/instance/attributes"
+TMP_PROFILE=$(mktemp)
+if curl -fsS -H "Metadata-Flavor: Google" "${METADATA_BASE}/docker-seccomp-enforce" -o "${TMP_PROFILE}"; then
+  install -d -m 0755 /etc/docker/seccomp
+  install -m 0644 "${TMP_PROFILE}" /etc/docker/seccomp/bazel-linux-sandbox.json
+fi
+if curl -fsS -H "Metadata-Flavor: Google" "${METADATA_BASE}/docker-apparmor-enforce" -o "${TMP_PROFILE}"; then
+  install -d -m 0755 /etc/apparmor.d
+  install -m 0644 "${TMP_PROFILE}" /etc/apparmor.d/bazel-ci-sandbox
+  if command -v apparmor_parser >/dev/null 2>&1; then
+    apparmor_parser -r -W /etc/apparmor.d/bazel-ci-sandbox \
+      || echo "Warning: failed to load AppArmor profile /etc/apparmor.d/bazel-ci-sandbox" >&2
+  fi
+fi
+rm -f "${TMP_PROFILE}"
+
 ### Configure and start Docker.
 systemctl start docker
 
