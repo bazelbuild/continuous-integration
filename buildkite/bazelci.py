@@ -1598,10 +1598,59 @@ def use_bazelisk_migrate():
 
 PROTECTED_ENV_VAR_PREFIXES = ("BUILDKITE_",)
 # BAZELCI_GITHUB_REF selects the ref used to fetch the CI scripts.
+# BAZELCI_USE_UNPRIVILEGED_DOCKER controls whether Docker steps run unprivileged
+# with enforcing seccomp + AppArmor profiles instead of privileged: true.
+DOCKER_UNPRIVILEGED_ENV_VAR = "BAZELCI_USE_UNPRIVILEGED_DOCKER"
 PROTECTED_ENV_VARS = (
     "BAZELCI_GITHUB_REF",
     "BAZELCI_REQUIRE_PR_SECURITY_SCAN",
+    DOCKER_UNPRIVILEGED_ENV_VAR,
 )
+
+DOCKER_PLUGIN = "docker#v3.14.0"
+DOCKER_ENFORCE_SECURITY_OPTS = (
+    "seccomp=/etc/docker/seccomp/bazel-linux-sandbox.json",
+    "apparmor=bazel-ci-sandbox",
+    "systempaths=unconfined",
+)
+# Linux Docker VM pools rolled out to unprivileged Docker (enforce seccomp + AppArmor),
+# keyed by (BUILDKITE_ORGANIZATION_SLUG, queue):
+#   ("bazel-testing", "default") -> bk-testing-docker
+#   ("bazel-testing", "arm64")   -> bk-testing-docker-arm64
+#   ("bazel", "arm64")           -> bk-docker-arm64
+#   ("bazel", "default")         -> bk-docker
+#   ("bazel-trusted", "arm64")   -> bk-trusted-docker-arm64
+#   ("bazel-trusted", "default") -> bk-trusted-docker
+# Empty by default so merging is a no-op until VMs are recreated and pools are opted in.
+UNPRIVILEGED_DOCKER_POOLS = frozenset()
+
+
+def _current_buildkite_org():
+    if THIS_IS_TESTING:
+        return "bazel-testing"
+    if THIS_IS_TRUSTED:
+        return "bazel-trusted"
+    return BUILDKITE_ORG
+
+
+def use_unprivileged_docker(queue="default"):
+    """Returns True when Linux Docker steps for `queue` should run unprivileged.
+
+    Controlled by UNPRIVILEGED_DOCKER_POOLS per (org, queue), with an optional
+    trusted pipeline/build env override via BAZELCI_USE_UNPRIVILEGED_DOCKER
+    (protected from PR presubmit configs via PROTECTED_ENV_VARS).
+    """
+    override = os.environ.get(DOCKER_UNPRIVILEGED_ENV_VAR, "").strip()
+    if override:
+        if is_trueish(override):
+            return True
+        if override.lower() in ("false", "0", "f", "n", "no", "off"):
+            return False
+        raise BuildkiteException(
+            f"Unsupported {DOCKER_UNPRIVILEGED_ENV_VAR}={override!r}; "
+            "expected a boolean value (true/false/1/0)."
+        )
+    return (_current_buildkite_org(), queue) in UNPRIVILEGED_DOCKER_POOLS
 
 
 def apply_task_environment(task_env):
@@ -3713,6 +3762,7 @@ DOCKER_ENV_ALLOWLIST = (
     "BAZELCI_DOWNSTREAM_PIPELINE",
     "BAZELCI_LOCAL_RUN",
     "BAZELCI_REQUIRE_PR_SECURITY_SCAN",
+    DOCKER_UNPRIVILEGED_ENV_VAR,
     "BAZELISK_CLEAN",
     "CI_CONCURRENCY_GROUP",
     "CI_RESOURCE_PERCENTAGE",
@@ -3774,31 +3824,36 @@ def create_docker_step(
         env = [e for e in env if e not in additional_env_vars]
         env += ["{}={}".format(k, v) for k, v in additional_env_vars.items()]
 
+    docker_config = {
+        "always-pull": True,
+        "environment": env,
+        "image": image,
+        "network": "host",
+        "propagate-environment": False,
+        "propagate-uid-gid": True,
+        "volumes": [
+            "/etc/group:/etc/group:ro",
+            "/etc/passwd:/etc/passwd:ro",
+            "/etc/shadow:/etc/shadow:ro",
+            "/opt/android-ndk-r15c:/opt/android-ndk-r15c:ro",
+            "/opt/android-ndk-r25b:/opt/android-ndk-r25b:ro",
+            "/opt/android-sdk-linux:/opt/android-sdk-linux:ro",
+            "/var/lib/buildkite-agent:/var/lib/buildkite-agent",
+            "/var/lib/gitmirrors:/var/lib/gitmirrors:ro",
+        ],
+    }
+    if use_unprivileged_docker(queue):
+        docker_config["security-opts"] = list(DOCKER_ENFORCE_SECURITY_OPTS)
+    else:
+        docker_config["privileged"] = True
+
     step = {
         "label": label,
         "command": commands,
         "checkout": {"skip": skip_checkout},
         "agents": {"queue": queue},
         "plugins": {
-            "docker#v3.8.0": {
-                "always-pull": True,
-                "environment": env,
-                "image": image,
-                "network": "host",
-                "privileged": True,
-                "propagate-environment": False,
-                "propagate-uid-gid": True,
-                "volumes": [
-                    "/etc/group:/etc/group:ro",
-                    "/etc/passwd:/etc/passwd:ro",
-                    "/etc/shadow:/etc/shadow:ro",
-                    "/opt/android-ndk-r15c:/opt/android-ndk-r15c:ro",
-                    "/opt/android-ndk-r25b:/opt/android-ndk-r25b:ro",
-                    "/opt/android-sdk-linux:/opt/android-sdk-linux:ro",
-                    "/var/lib/buildkite-agent:/var/lib/buildkite-agent",
-                    "/var/lib/gitmirrors:/var/lib/gitmirrors:ro",
-                ],
-            }
+            DOCKER_PLUGIN: docker_config,
         },
     }
     if enable_soft_fail:

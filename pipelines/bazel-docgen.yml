@@ -8,7 +8,7 @@ steps:
     agents:
       queue: default
     plugins:
-      docker#v3.8.0:
+      docker#v3.14.0:
         image: gcr.io/bazel-public/docgen@sha256:720a2dde402ecced7174db7922addf30cbe552b09ec92e0cc69243c2e5db2362
         network: host
         volumes:

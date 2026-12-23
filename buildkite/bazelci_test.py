@@ -1680,7 +1680,7 @@ class DockerStepEnvironmentTest(unittest.TestCase):
     _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
     def _docker_env(self, step):
-        config = step["plugins"]["docker#v3.8.0"]
+        config = step["plugins"][bazelci.DOCKER_PLUGIN]
         self.assertIs(config["propagate-environment"], False)
         return config["environment"]
 
@@ -1753,12 +1753,20 @@ class DockerStepEnvironmentTest(unittest.TestCase):
             ),
         ):
             with self.subTest(org=org):
+                with open(
+                    os.path.join(self._ROOT, "buildkite", "terraform", org, "pipeline.yml.tpl"),
+                    encoding="utf-8",
+                ) as f:
+                    tpl = f.read()
+                self.assertIn(f"- {bazelci.DOCKER_PLUGIN}:", tpl)
                 self.assertCountEqual(self._template_extra_env_names(org), extras)
 
     def test_continuous_integration_pipeline_forwards_allowlist(self):
         with open(os.path.join(self._ROOT, "pipelines", "continuous-integration.yml"), encoding="utf-8") as f:
             steps = yaml.safe_load(f)["steps"]
-        docker_steps = [s for s in steps if any("docker#v3.8.0" in p for p in s.get("plugins", []))]
+        docker_steps = [
+            s for s in steps if any(bazelci.DOCKER_PLUGIN in p for p in s.get("plugins", []))
+        ]
         self.assertEqual(len(docker_steps), 4)
         for step in docker_steps:
             (plugin,) = step["plugins"]
@@ -1786,6 +1794,7 @@ class DockerStepEnvironmentTest(unittest.TestCase):
                         if not plugin_name.startswith("docker#"):
                             continue
                         docker_files.add(name)
+                        self.assertEqual(plugin_name, bazelci.DOCKER_PLUGIN, msg=name)
                         self.assertIs(config.get("propagate-environment"), False, msg=name)
                         env = config.get("environment", [])
                         keys = [e.split("=", 1)[0] for e in env]
@@ -2692,6 +2701,278 @@ class FetchIncompatibleFlagsTest(unittest.TestCase):
         result, mock_eprint = self._fetch(titles)
         self.assertEqual(result, {})
         self.assertEqual(mock_eprint.call_count, len(titles))
+
+
+class UnprivilegedDockerTest(unittest.TestCase):
+    _BUILDKITE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+    def _clean_env(self):
+        return {
+            k: v
+            for k, v in os.environ.items()
+            if k != bazelci.DOCKER_UNPRIVILEGED_ENV_VAR
+        }
+
+    def test_default_is_privileged_across_all_orgs_and_queues(self):
+        self.assertEqual(bazelci.UNPRIVILEGED_DOCKER_POOLS, frozenset())
+        with mock.patch.dict(os.environ, self._clean_env(), clear=True):
+            for org, testing, trusted in (
+                ("bazel", False, False),
+                ("bazel-testing", True, False),
+                ("bazel-trusted", False, True),
+            ):
+                for queue in ("default", "arm64"):
+                    with self.subTest(org=org, queue=queue):
+                        with mock.patch.multiple(
+                            bazelci,
+                            BUILDKITE_ORG=org,
+                            THIS_IS_TESTING=testing,
+                            THIS_IS_TRUSTED=trusted,
+                        ):
+                            step = bazelci.create_docker_step("label", "image", queue=queue)
+                        cfg = step["plugins"][bazelci.DOCKER_PLUGIN]
+                        self.assertIs(cfg["privileged"], True)
+                        self.assertNotIn("security-opts", cfg)
+
+    def test_pool_opt_in_is_scoped_to_org_and_queue(self):
+        pools = frozenset({("bazel", "arm64")})
+        with mock.patch.dict(os.environ, self._clean_env(), clear=True), mock.patch.object(
+            bazelci, "UNPRIVILEGED_DOCKER_POOLS", pools
+        ):
+            with mock.patch.multiple(
+                bazelci, BUILDKITE_ORG="bazel", THIS_IS_TESTING=False, THIS_IS_TRUSTED=False
+            ):
+                arm_cfg = bazelci.create_docker_step("a", "img", queue="arm64")["plugins"][
+                    bazelci.DOCKER_PLUGIN
+                ]
+                x86_cfg = bazelci.create_docker_step("x", "img", queue="default")["plugins"][
+                    bazelci.DOCKER_PLUGIN
+                ]
+            self.assertNotIn("privileged", arm_cfg)
+            self.assertEqual(
+                arm_cfg["security-opts"],
+                [
+                    "seccomp=/etc/docker/seccomp/bazel-linux-sandbox.json",
+                    "apparmor=bazel-ci-sandbox",
+                    "systempaths=unconfined",
+                ],
+            )
+            self.assertIs(x86_cfg["privileged"], True)
+            self.assertNotIn("security-opts", x86_cfg)
+
+            # Same queue in another org remains privileged.
+            with mock.patch.multiple(
+                bazelci, BUILDKITE_ORG="bazel-trusted", THIS_IS_TESTING=False, THIS_IS_TRUSTED=True
+            ):
+                trusted_arm_cfg = bazelci.create_docker_step("t", "img", queue="arm64")["plugins"][
+                    bazelci.DOCKER_PLUGIN
+                ]
+            self.assertIs(trusted_arm_cfg["privileged"], True)
+            self.assertNotIn("security-opts", trusted_arm_cfg)
+
+    def test_env_override_enables_disables_and_rejects_invalid_values(self):
+        with mock.patch.multiple(
+            bazelci,
+            BUILDKITE_ORG="bazel",
+            THIS_IS_TESTING=False,
+            THIS_IS_TRUSTED=False,
+            UNPRIVILEGED_DOCKER_POOLS=frozenset(),
+        ):
+            with mock.patch.dict(
+                os.environ, {bazelci.DOCKER_UNPRIVILEGED_ENV_VAR: "true"}, clear=False
+            ):
+                cfg = bazelci.create_docker_step("label", "img")["plugins"][bazelci.DOCKER_PLUGIN]
+                self.assertNotIn("privileged", cfg)
+                self.assertEqual(cfg["security-opts"], list(bazelci.DOCKER_ENFORCE_SECURITY_OPTS))
+
+            with mock.patch.dict(
+                os.environ, {bazelci.DOCKER_UNPRIVILEGED_ENV_VAR: "maybe"}, clear=False
+            ):
+                with self.assertRaises(bazelci.BuildkiteException):
+                    bazelci.create_docker_step("label", "img")
+
+        # Explicit false overrides an enabled pool for emergency per-pipeline rollback.
+        with mock.patch.multiple(
+            bazelci,
+            BUILDKITE_ORG="bazel",
+            THIS_IS_TESTING=False,
+            THIS_IS_TRUSTED=False,
+            UNPRIVILEGED_DOCKER_POOLS=frozenset({("bazel", "default")}),
+        ), mock.patch.dict(os.environ, {bazelci.DOCKER_UNPRIVILEGED_ENV_VAR: "false"}, clear=False):
+            cfg = bazelci.create_docker_step("label", "img")["plugins"][bazelci.DOCKER_PLUGIN]
+            self.assertIs(cfg["privileged"], True)
+            self.assertNotIn("security-opts", cfg)
+
+    def test_presubmit_task_environment_cannot_control_unprivileged_docker(self):
+        env = self._clean_env()
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(bazelci, "eprint"):
+            bazelci.apply_task_environment(
+                {
+                    bazelci.DOCKER_UNPRIVILEGED_ENV_VAR: "false",
+                    bazelci.DOCKER_UNPRIVILEGED_ENV_VAR.lower(): "true",
+                    "SAFE_VAR": "ok",
+                }
+            )
+            self.assertNotIn(bazelci.DOCKER_UNPRIVILEGED_ENV_VAR, os.environ)
+            self.assertNotIn(bazelci.DOCKER_UNPRIVILEGED_ENV_VAR.lower(), os.environ)
+            self.assertEqual(os.environ["SAFE_VAR"], "ok")
+
+    def test_presubmit_config_cannot_override_pool_setting_in_project_pipeline(self):
+        configs = {
+            "tasks": {
+                "ubuntu2404": {
+                    "environment": {bazelci.DOCKER_UNPRIVILEGED_ENV_VAR: "false"},
+                    "build_targets": ["//..."],
+                }
+            }
+        }
+        captured = []
+        with mock.patch.dict(os.environ, self._clean_env(), clear=True), mock.patch.multiple(
+            bazelci,
+            BUILDKITE_ORG="bazel",
+            THIS_IS_TESTING=False,
+            THIS_IS_TRUSTED=False,
+            UNPRIVILEGED_DOCKER_POOLS=frozenset({("bazel", "default")}),
+        ), mock.patch.object(
+            bazelci, "create_initial_steps", return_value=[]
+        ), mock.patch.object(
+            bazelci, "print_pipeline_steps", side_effect=lambda steps, **kwargs: captured.append(steps)
+        ):
+            bazelci.print_project_pipeline(
+                configs=configs,
+                project_name="Bazel",
+                http_config=None,
+                file_config=".bazelci/presubmit.yml",
+                git_repository="https://github.com/bazelbuild/bazel.git",
+            )
+        docker_steps = [
+            s for s in captured[0] if isinstance(s, dict) and bazelci.DOCKER_PLUGIN in s.get("plugins", {})
+        ]
+        self.assertEqual(len(docker_steps), 1)
+        cfg = docker_steps[0]["plugins"][bazelci.DOCKER_PLUGIN]
+        self.assertNotIn("privileged", cfg)
+        self.assertEqual(cfg["security-opts"], list(bazelci.DOCKER_ENFORCE_SECURITY_OPTS))
+
+    def test_enforce_seccomp_and_apparmor_profiles_and_instances_yml(self):
+        seccomp_path = os.path.join(self._BUILDKITE_DIR, "security", "bazel-linux-sandbox.json")
+        apparmor_path = os.path.join(self._BUILDKITE_DIR, "security", "bazel-ci-sandbox")
+
+        with open(seccomp_path, "r", encoding="utf-8") as f:
+            seccomp = json.load(f)
+        self.assertEqual(seccomp["defaultAction"], "SCMP_ACT_ERRNO")
+        unconditional_allowed = set()
+        clone3_unpriv_rules = []
+        for rule in seccomp["syscalls"]:
+            if rule["action"] == "SCMP_ACT_ALLOW" and not rule.get("includes"):
+                unconditional_allowed.update(rule["names"])
+            if "clone3" in rule["names"] and not rule.get("includes"):
+                clone3_unpriv_rules.append(rule)
+        for required in ("mount", "umount2", "unshare", "pivot_root", "sethostname", "setdomainname"):
+            self.assertIn(required, unconditional_allowed)
+        for blocked in ("bpf", "kexec_load", "init_module", "finit_module", "io_uring_setup"):
+            self.assertNotIn(blocked, unconditional_allowed)
+        self.assertEqual(len(clone3_unpriv_rules), 1)
+        self.assertEqual(clone3_unpriv_rules[0]["action"], "SCMP_ACT_ERRNO")
+        self.assertEqual(clone3_unpriv_rules[0]["errnoRet"], 38)
+
+        with open(apparmor_path, "r", encoding="utf-8") as f:
+            content = f.read()
+        self.assertIn("mount fstype=proc options=(rw, nosuid, nodev, noexec),", content)
+        self.assertNotIn("audit deny mount /proc -> /**,", content)
+        self.assertIn("audit deny mount options=(rw, bind) {/proc,/proc/} -> /**,", content)
+        self.assertIn("audit deny mount options=(rw, rbind) {/proc,/proc/} -> /**,", content)
+        self.assertIn("audit deny mount /proc/?** -> /**,", content)
+
+        def aare_to_regex(pattern):
+            out = ["^"]
+            i = 0
+            n = len(pattern)
+            while i < n:
+                ch = pattern[i]
+                if ch == "*" and i + 1 < n and pattern[i + 1] == "*":
+                    out.append(".*")
+                    i += 2
+                elif ch == "*":
+                    out.append("[^/]*")
+                    i += 1
+                elif ch == "?":
+                    out.append("[^/]")
+                    i += 1
+                elif ch == "{":
+                    depth = 1
+                    j = i + 1
+                    parts = []
+                    cur = []
+                    while j < n and depth > 0:
+                        if pattern[j] == "{":
+                            depth += 1
+                            cur.append(pattern[j])
+                        elif pattern[j] == "}":
+                            depth -= 1
+                            if depth > 0:
+                                cur.append(pattern[j])
+                        elif pattern[j] == "," and depth == 1:
+                            parts.append("".join(cur))
+                            cur = []
+                        else:
+                            cur.append(pattern[j])
+                        j += 1
+                    parts.append("".join(cur))
+                    inner = "|".join(aare_to_regex(p)[1:-1] for p in parts)
+                    out.append(f"(?:{inner})")
+                    i = j
+                elif ch == "[":
+                    j = pattern.index("]", i + 1)
+                    out.append(pattern[i : j + 1])
+                    i = j + 1
+                else:
+                    out.append(re.escape(ch))
+                    i += 1
+            out.append("$")
+            return "".join(out)
+
+        bind_match = re.search(
+            r"^\s*mount options=\(rw, bind\)\s+(\S+)\s+->\s+/\*\*,", content, re.MULTILINE
+        )
+        self.assertIsNotNone(bind_match)
+        bind_src_re = re.compile(aare_to_regex(bind_match.group(1)))
+        for blocked_src in ("/proc", "/proc/", "/proc/sys", "/sys", "/sys/", "/sys/kernel"):
+            self.assertIsNone(bind_src_re.match(blocked_src), blocked_src)
+        for allowed_src in ("/tmp/sandbox", "/workdir", "/p/foo", "/procfs", "/s/foo", "/sysroot"):
+            self.assertIsNotNone(bind_src_re.match(allowed_src), allowed_src)
+
+        mirror_deny_res = [
+            re.compile(aare_to_regex(m.group(1)))
+            for m in re.finditer(r"^\s*audit deny (/\*\*/\S+)\s+[rwklx]+,", content, re.MULTILINE)
+        ]
+        for denied_path in (
+            "/tmp/probe_proc/sys/kernel/core_pattern",
+            "/tmp/probe_proc/sys/vm/drop_caches",
+            "/tmp/probe_proc/sys/net/ipv4/ip_forward",
+            "/tmp/probe_proc/sysrq-trigger",
+            "/tmp/probe_proc/kcore",
+            "/tmp/probe_sbx/sys/power/state",
+        ):
+            self.assertTrue(any(r.match(denied_path) for r in mirror_deny_res), denied_path)
+        for allowed_path in (
+            "/tmp/probe_proc/sys/net/ipv4/ping_group_range",
+            "/tmp/probe_proc/sys/kernel/shmmax",
+            "/workdir/src/pkg/sys/foo.txt",
+            "/usr/include/sys/types.h",
+        ):
+            self.assertFalse(any(r.match(allowed_path) for r in mirror_deny_res), allowed_path)
+
+        # Verify all Linux Docker pools in instances.yml attach both enforce profiles.
+        with open(os.path.join(self._BUILDKITE_DIR, "instances.yml"), "r", encoding="utf-8") as f:
+            instances = yaml.safe_load(f)["instance_groups"]
+        linux_docker_groups = [g for g in instances if "docker" in g["name"]]
+        self.assertEqual(len(linux_docker_groups), 6)
+        for group in linux_docker_groups:
+            meta = dict(pair.split("=", 1) for pair in group["metadata_from_file"].split(","))
+            self.assertEqual(meta["docker-seccomp-enforce"], "security/bazel-linux-sandbox.json")
+            self.assertEqual(meta["docker-apparmor-enforce"], "security/bazel-ci-sandbox")
+            for rel_path in meta.values():
+                self.assertTrue(os.path.isfile(os.path.join(self._BUILDKITE_DIR, rel_path)), rel_path)
 
 
 if __name__ == "__main__":

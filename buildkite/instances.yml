@@ -36,19 +36,19 @@ instance_groups:
     project: bazel-untrusted
     service_account: buildkite@bazel-untrusted.iam.gserviceaccount.com
     image_family: bk-docker
-    metadata_from_file: startup-script=startup-docker-pdssd.sh
+    metadata_from_file: startup-script=startup-docker-pdssd.sh,docker-seccomp-enforce=security/bazel-linux-sandbox.json,docker-apparmor-enforce=security/bazel-ci-sandbox
   - name: bk-testing-docker
     count: 20
     project: bazel-untrusted
     service_account: buildkite-testing@bazel-untrusted.iam.gserviceaccount.com
     image_family: bk-testing-docker
-    metadata_from_file: startup-script=startup-docker-pdssd.sh
+    metadata_from_file: startup-script=startup-docker-pdssd.sh,docker-seccomp-enforce=security/bazel-linux-sandbox.json,docker-apparmor-enforce=security/bazel-ci-sandbox
   - name: bk-trusted-docker
     count: 20
     project: bazel-public
     service_account: buildkite-trusted@bazel-public.iam.gserviceaccount.com
     image_family: bk-docker
-    metadata_from_file: startup-script=startup-docker-pdssd.sh
+    metadata_from_file: startup-script=startup-docker-pdssd.sh,docker-seccomp-enforce=security/bazel-linux-sandbox.json,docker-apparmor-enforce=security/bazel-ci-sandbox
     # Swap template in place so the image pipeline (running on bk-trusted-docker) never deletes its own VM.
     update_mode: in_place
   - name: bk-docker-arm64
@@ -56,7 +56,7 @@ instance_groups:
     project: bazel-untrusted
     service_account: buildkite@bazel-untrusted.iam.gserviceaccount.com
     image_family: bk-docker-arm64
-    metadata_from_file: startup-script=startup-docker-pdssd.sh
+    metadata_from_file: startup-script=startup-docker-pdssd.sh,docker-seccomp-enforce=security/bazel-linux-sandbox.json,docker-apparmor-enforce=security/bazel-ci-sandbox
     machine_type: c4a-standard-8
     boot_disk_type: hyperdisk-balanced
   - name: bk-testing-docker-arm64
@@ -64,7 +64,7 @@ instance_groups:
     project: bazel-untrusted
     service_account: buildkite-testing@bazel-untrusted.iam.gserviceaccount.com
     image_family: bk-testing-docker-arm64
-    metadata_from_file: startup-script=startup-docker-pdssd.sh
+    metadata_from_file: startup-script=startup-docker-pdssd.sh,docker-seccomp-enforce=security/bazel-linux-sandbox.json,docker-apparmor-enforce=security/bazel-ci-sandbox
     machine_type: c4a-standard-8
     boot_disk_type: hyperdisk-balanced
   - name: bk-trusted-docker-arm64
@@ -72,7 +72,7 @@ instance_groups:
     project: bazel-public
     service_account: buildkite-trusted@bazel-public.iam.gserviceaccount.com
     image_family: bk-docker-arm64
-    metadata_from_file: startup-script=startup-docker-pdssd.sh
+    metadata_from_file: startup-script=startup-docker-pdssd.sh,docker-seccomp-enforce=security/bazel-linux-sandbox.json,docker-apparmor-enforce=security/bazel-ci-sandbox
     machine_type: c4a-standard-8
     boot_disk_type: hyperdisk-balanced
   - name: bk-windows
