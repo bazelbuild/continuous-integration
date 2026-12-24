@@ -429,7 +429,9 @@ resource "buildkite_pipeline" "rules-python-python" {
   repository     = "https://github.com/bazel-contrib/rules_python.git"
   default_branch = "main"
   steps = templatefile("pipeline.yml.tpl", {
-    envs = {}
+    envs = {
+      BAZELCI_REQUIRE_PR_SECURITY_SCAN = "true"
+    }
     steps = {
       commands = [
         "ci_dir=$(mktemp -d); export ci_dir",
