@@ -365,7 +365,6 @@ async function getPrApprovers(octokit, owner, repo, prNumber) {
 
 async function checkIfAllModifiedModulesApproved(modifiedModules, maintainersMap, approvers, prAuthor) {
   let allModulesApproved = true;
-  let anyModuleApproved = false;
   const modulesNotApproved = [];
 
   for (const module of modifiedModules) {
@@ -384,9 +383,7 @@ async function checkIfAllModifiedModulesApproved(modifiedModules, maintainersMap
         }
       }
     }
-    if (moduleApproved) {
-      anyModuleApproved = true;
-    } else {
+    if (!moduleApproved) {
       allModulesApproved = false;
       modulesNotApproved.push(module);
       console.log(`Module '${module}' does not have maintainers' approval.`);
@@ -400,33 +397,7 @@ async function checkIfAllModifiedModulesApproved(modifiedModules, maintainersMap
     console.log('All modified modules have maintainers\' approval');
   }
 
-  return { allModulesApproved, anyModuleApproved, modulesNotApproved };
-}
-
-async function hasContributedBefore(octokit, owner, repo, prAuthor) {
-  try {
-    const { data: searchResult } = await octokit.rest.search.issuesAndPullRequests({
-      q: `is:pr is:merged author:${prAuthor} repo:${owner}/${repo}`,
-      per_page: 1,
-    });
-    return searchResult.total_count > 0;
-  } catch (error) {
-    console.error(`Failed to check if ${prAuthor} has contributed before: ${error.message}`);
-    return false;
-  }
-}
-
-async function isModuleMaintainer(octokit, owner, repo, prAuthorId) {
-  try {
-    const { data: searchResult } = await octokit.rest.search.code({
-      q: `user:${owner} repo:${repo} filename:metadata.json ${prAuthorId}`,
-      per_page: 1,
-    });
-    return searchResult.total_count > 0;
-  } catch (error) {
-    console.error(`Failed to check if user ID ${prAuthorId} is a module maintainer: ${error.message}`);
-    return false;
-  }
+  return { allModulesApproved, modulesNotApproved };
 }
 
 /**
@@ -584,7 +555,7 @@ async function reviewPR(octokit, owner, repo, prNumber) {
 
   // Verify if all modified modules have at least one maintainer's approval
   const prAuthor = prInfo.data.user.login.toLowerCase();
-  const { allModulesApproved, anyModuleApproved, modulesNotApproved } = await checkIfAllModifiedModulesApproved(modifiedModules, maintainersMap, approvers, prAuthor);
+  const { allModulesApproved, modulesNotApproved } = await checkIfAllModifiedModulesApproved(modifiedModules, maintainersMap, approvers, prAuthor);
 
   let hasSensitiveMetadataChange = false;
   let isNewModule = false;
@@ -697,21 +668,6 @@ async function reviewPR(octokit, owner, repo, prNumber) {
     result = { merged: false, message: 'This PR has sensitive metadata.json changes, it needs to be reviewed by a BCR maintainer.' };
   }
 
-  // Add presubmit-auto-run label if conditions are met
-  const hasLabel = prInfo.data.labels.some(label => label.name === 'presubmit-auto-run');
-  if (!hasLabel) {
-    const contributedBefore = await hasContributedBefore(octokit, owner, repo, prAuthor);
-    const isMaintainer = await isModuleMaintainer(octokit, owner, repo, prInfo.data.user.id);
-    if (contributedBefore && (anyModuleApproved || isMaintainer)) {
-      await octokit.rest.issues.addLabels({
-        owner,
-        repo,
-        issue_number: prNumber,
-        labels: ['presubmit-auto-run'],
-      });
-      console.log(`Added presubmit-auto-run label to PR #${prNumber}`);
-    }
-  }
   // Add low-ci-priority label if more than 10 modules are modified
   const hasLowCiPriorityLabel = prInfo.data.labels.some(label => label.name === 'low-ci-priority');
   if (!hasLowCiPriorityLabel && modifiedModules.size > 10) {
