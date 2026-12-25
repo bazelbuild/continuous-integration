@@ -140,7 +140,7 @@ function fakeReviewOctokit({ prAuthor, prs = [], failingPrs = new Set() }) {
     changed_files: 1,
     user: { login: prAuthor, id: 42 },
     head: { sha: 'HEAD' },
-    labels: [{ name: 'presubmit-auto-run' }],
+    labels: [],
     requested_reviewers: [],
     requested_teams: [],
   });
@@ -534,6 +534,16 @@ test('@bazel-io review: ignores comments that are not exactly the command', asyn
   const calls = await runComment('@bazel-io review this please');
 
   assert.deepEqual(calls, []);
+});
+
+test('@bazel-io review: never adds the presubmit-auto-run label', async () => {
+  // The search mocks return total_count: 1, so every input of the old auto-add
+  // predicate was true on these paths.
+  for (const options of [{ approved: false }, { mergeError: 'Required status check "presubmit" is expected.' }]) {
+    const calls = await runComment('@bazel-io review', options);
+
+    assert.equal(calls.some(([name, labels]) => name === 'addLabels' && labels.includes('presubmit-auto-run')), false);
+  }
 });
 
 test('reviewPR: refuses to approve or merge when a PR touches a module path containing @', async () => {
