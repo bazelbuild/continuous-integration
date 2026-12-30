@@ -274,6 +274,7 @@ class SharedSourceTest(unittest.TestCase):
         def execute_command(args, cwd=None, **kwargs):
             if "fetch" in args:
                 cache = pathlib.Path(next(a for a in args if a.startswith("--repository_cache=")).partition("=")[2])
+                self.assertNotIn(pathlib.Path(cwd), cache.parents)
                 download = cache / "content_addressable" / "sha256" / hashlib.sha256(self._ARCHIVE).hexdigest() / "file"
                 download.parent.mkdir(parents=True)
                 download.write_bytes(self._ARCHIVE)

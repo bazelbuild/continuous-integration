@@ -845,7 +845,7 @@ resource "buildkite_pipeline" "bcr-bazel-compatibility-test" {
       # SKIP_WAIT_FOR_APPROVAL: 1
     },
     steps = {
-      image = "gcr.io/bazel-public/ubuntu2404@sha256:6f583984bc775015a0a5ec00e62f83d69a8cce5914003e3e23d7441b1db7fe3a",
+      image = "gcr.io/bazel-public/ubuntu2404@sha256:03d719907b8464043884cfcc483c37c4eb0458a06e02b486b1e5f614c9aa6a5c",
       commands = [
         "ci_dir=$(mktemp -d); export ci_dir",
         "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$$ci_dir/bazelci.py\"",
@@ -932,7 +932,7 @@ resource "buildkite_pipeline" "bcr-downstream-test" {
       # USE_BAZEL_VERSION: "latest"
     },
     steps = {
-      image = "gcr.io/bazel-public/ubuntu2404@sha256:6f583984bc775015a0a5ec00e62f83d69a8cce5914003e3e23d7441b1db7fe3a",
+      image = "gcr.io/bazel-public/ubuntu2404@sha256:03d719907b8464043884cfcc483c37c4eb0458a06e02b486b1e5f614c9aa6a5c",
       commands = [
         "ci_dir=$(mktemp -d); export ci_dir",
         "curl -fsSL \"https://raw.githubusercontent.com/bazelbuild/continuous-integration/master/buildkite/bazelci.py?$(date +%s)\" -o \"$$ci_dir/bazelci.py\"",

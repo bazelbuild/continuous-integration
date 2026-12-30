@@ -1,18 +1,38 @@
 ---
 priority: 50
+# Expanded at upload time by `buildkite-agent pipeline upload`.
+env:
+  BAZEL_RBE_CACHE_FLAGS: >-
+    --remote_cache=remotebuildexecution.googleapis.com
+    --remote_instance_name=projects/bazel-public/instances/default_instance
+    --google_default_credentials
+    --remote_timeout=60
+    --remote_max_connections=200
+    --remote_default_exec_properties=cache-silo-key=bazel-release
+  BAZEL_MACOS_CACHE_FLAGS: >-
+    --remote_cache=https://storage.googleapis.com/bazel-trusted-build-cache
+    --google_default_credentials
+    --remote_timeout=3600
+    --remote_max_connections=200
+    --remote_default_exec_properties=cache-silo-key=bazel-release
+  BAZEL_WINDOWS_EULA_FLAGS: >-
+    --repo_env=BAZEL_MSVC_RUNTIME_VISUAL_STUDIO_EULA=1
+    --repo_env=BAZEL_WINDOWS_SDK_EULA=1
 steps:
   - label: "Set up"
     agents:
       - "queue=default"
     plugins:
-      docker#v3.8.0:
+      docker#v3.8.0: &docker_defaults
         always-pull: true
         environment:
+          - BUILDKITE_AGENT_ENDPOINT
           - BUILDKITE_ARTIFACT_UPLOAD_DESTINATION
-        image: gcr.io/bazel-public/ubuntu2404@sha256:6f583984bc775015a0a5ec00e62f83d69a8cce5914003e3e23d7441b1db7fe3a
+          - BUILDKITE_BRANCH
+        image: gcr.io/bazel-public/ubuntu2404@sha256:03d719907b8464043884cfcc483c37c4eb0458a06e02b486b1e5f614c9aa6a5c
         network: host
         privileged: true
-        propagate-environment: true
+        propagate-environment: false
         propagate-uid-gid: true
         shell: ["/bin/bash", "-e", "-c"]
         volumes:
@@ -48,23 +68,8 @@ steps:
       - "queue=default"
     plugins:
       docker#v3.8.0:
-        always-pull: true
-        environment:
-          - BUILDKITE_ARTIFACT_UPLOAD_DESTINATION
-        image: gcr.io/bazel-public/rockylinux8-releaser@sha256:e772bfbe50a74d02a44d0299d50b336dec92db7ee81976482476af900c1aa8f1
-        network: host
-        privileged: true
-        propagate-environment: true
-        propagate-uid-gid: true
-        shell: ["/bin/bash", "-e", "-c"]
-        volumes:
-          - "/etc/group:/etc/group:ro"
-          - "/etc/passwd:/etc/passwd:ro"
-          - "/etc/shadow:/etc/shadow:ro"
-          - "/opt/android-ndk-r15c:/opt/android-ndk-r15c:ro"
-          - "/opt/android-sdk-linux:/opt/android-sdk-linux:ro"
-          - "/var/lib/buildkite-agent:/var/lib/buildkite-agent"
-          - "/var/lib/gitmirrors:/var/lib/gitmirrors:ro"
+        <<: *docker_defaults
+        image: gcr.io/bazel-public/rockylinux8-releaser@sha256:92f0f19f627f821cecbc373579e8876284fab87f312d5ac15fc79738377e35a7
     command: |
       git fetch origin ${BUILDKITE_BRANCH}
       git checkout ${BUILDKITE_BRANCH}
@@ -73,12 +78,7 @@ steps:
       echo "release_name = \"\$release_name\""
 
       bazel build \
-          --remote_cache=remotebuildexecution.googleapis.com \
-          --remote_instance_name=projects/bazel-public/instances/default_instance \
-          --google_default_credentials \
-          --remote_timeout=60 \
-          --remote_max_connections=200 \
-          --remote_default_exec_properties=cache-silo-key=bazel-release \
+          ${BAZEL_RBE_CACHE_FLAGS} \
           --sandbox_tmpfs_path=/tmp \
           //src:bazel
       mkdir output
@@ -88,12 +88,7 @@ steps:
       output/bazel mod deps --lockfile_mode=update
 
       output/bazel build \
-          --remote_cache=remotebuildexecution.googleapis.com \
-          --remote_instance_name=projects/bazel-public/instances/default_instance \
-          --google_default_credentials \
-          --remote_timeout=60 \
-          --remote_max_connections=200 \
-          --remote_default_exec_properties=cache-silo-key=bazel-release \
+          ${BAZEL_RBE_CACHE_FLAGS} \
           -c opt \
           --stamp \
           --sandbox_tmpfs_path=/tmp \
@@ -121,6 +116,18 @@ steps:
       cp "bazel-bin/scripts/bazel.fish" "artifacts/bazel-\${release_name}-completion.fish"
       cp "scripts/zsh_completion/_bazel" "artifacts/bazel-\${release_name}-completion.zsh"
 
+      if [[ -f src/main/protobuf/MODULE.bazel_protos ]]; then
+        output/bazel build \
+            ${BAZEL_RBE_CACHE_FLAGS} \
+            -c opt \
+            --stamp \
+            --sandbox_tmpfs_path=/tmp \
+            --embed_label "\${release_name}" \
+            --workspace_status_command=scripts/ci/build_status_command.sh \
+            //:bazel_protos
+        cp "bazel-bin/bazel_protos.tar.gz" "artifacts/bazel_protos-\${release_name}.tar.gz"
+      fi
+
       cd artifacts
       buildkite-agent artifact upload "*"
 
@@ -129,23 +136,14 @@ steps:
       - "queue=arm64"
     plugins:
       docker#v3.8.0:
+        <<: *docker_defaults
+        always-pull: false
         environment:
+          - BUILDKITE_AGENT_ENDPOINT
           - BUILDKITE_ARTIFACT_UPLOAD_DESTINATION
+          - BUILDKITE_BRANCH
           - GOOGLE_APPLICATION_CREDENTIALS
-        image: gcr.io/bazel-public/rockylinux8-releaser@sha256:56043ad5b6f14f064a8592f06ea0b4421166e3a97d62e91514c85cff2b27af8a
-        network: host
-        privileged: true
-        propagate-environment: true
-        propagate-uid-gid: true
-        shell: ["/bin/bash", "-e", "-c"]
-        volumes:
-          - "/etc/group:/etc/group:ro"
-          - "/etc/passwd:/etc/passwd:ro"
-          - "/etc/shadow:/etc/shadow:ro"
-          - "/opt/android-ndk-r15c:/opt/android-ndk-r15c:ro"
-          - "/opt/android-sdk-linux:/opt/android-sdk-linux:ro"
-          - "/var/lib/buildkite-agent:/var/lib/buildkite-agent"
-          - "/var/lib/gitmirrors:/var/lib/gitmirrors:ro"
+        image: gcr.io/bazel-public/rockylinux8-releaser@sha256:5ed2d3cc305830ca8edfcd225e7b7751707fd1842ffb0586565760d275e59af7
     command: |
       git fetch origin ${BUILDKITE_BRANCH}
       git checkout FETCH_HEAD
@@ -154,24 +152,14 @@ steps:
       echo "release_name = \"\$release_name\""
 
       bazel build \
-          --remote_cache=remotebuildexecution.googleapis.com \
-          --remote_instance_name=projects/bazel-public/instances/default_instance \
-          --google_default_credentials \
-          --remote_timeout=60 \
-          --remote_max_connections=200 \
-          --remote_default_exec_properties=cache-silo-key=bazel-release \
+          ${BAZEL_RBE_CACHE_FLAGS} \
           --sandbox_tmpfs_path=/tmp \
           //src:bazel
       mkdir output
       cp bazel-bin/src/bazel output/bazel
 
       output/bazel build \
-          --remote_cache=remotebuildexecution.googleapis.com \
-          --remote_instance_name=projects/bazel-public/instances/default_instance \
-          --google_default_credentials \
-          --remote_timeout=60 \
-          --remote_max_connections=200 \
-          --remote_default_exec_properties=cache-silo-key=bazel-release \
+          ${BAZEL_RBE_CACHE_FLAGS} \
           -c opt \
           --stamp \
           --sandbox_tmpfs_path=/tmp \
@@ -200,21 +188,13 @@ steps:
       echo "release_name = \"\$release_name\""
 
       bazel build \
-          --remote_cache=https://storage.googleapis.com/bazel-trusted-build-cache \
-          --google_default_credentials \
-          --remote_timeout=3600 \
-          --remote_max_connections=200 \
-          --remote_default_exec_properties=cache-silo-key=bazel-release \
+          ${BAZEL_MACOS_CACHE_FLAGS} \
           //src:bazel
       mkdir output
       cp bazel-bin/src/bazel output/bazel
 
       output/bazel build \
-          --remote_cache=https://storage.googleapis.com/bazel-trusted-build-cache \
-          --google_default_credentials \
-          --remote_timeout=3600 \
-          --remote_max_connections=200 \
-          --remote_default_exec_properties=cache-silo-key=bazel-release \
+          ${BAZEL_MACOS_CACHE_FLAGS} \
           --define IPHONE_SDK=1 \
           -c opt \
           --stamp \
@@ -243,21 +223,13 @@ steps:
       echo "release_name = \"\$release_name\""
 
       bazel build \
-          --remote_cache=https://storage.googleapis.com/bazel-trusted-build-cache \
-          --google_default_credentials \
-          --remote_timeout=3600 \
-          --remote_max_connections=200 \
-          --remote_default_exec_properties=cache-silo-key=bazel-release \
+          ${BAZEL_MACOS_CACHE_FLAGS} \
           //src:bazel
       mkdir output
       cp bazel-bin/src/bazel output/bazel
 
       output/bazel build \
-          --remote_cache=https://storage.googleapis.com/bazel-trusted-build-cache \
-          --google_default_credentials \
-          --remote_timeout=3600 \
-          --remote_max_connections=200 \
-          --remote_default_exec_properties=cache-silo-key=bazel-release \
+          ${BAZEL_MACOS_CACHE_FLAGS} \
           --define IPHONE_SDK=1 \
           -c opt \
           --stamp \
@@ -291,11 +263,11 @@ steps:
 
       echo Release: %RELEASE_NAME%
 
-      bazel build --remote_cache=remotebuildexecution.googleapis.com --remote_instance_name=projects/bazel-public/instances/default_instance --google_default_credentials --remote_timeout=60 --remote_max_connections=200 --remote_default_exec_properties=cache-silo-key=bazel-release --repo_env=BAZEL_MSVC_RUNTIME_VISUAL_STUDIO_EULA=1 --repo_env=BAZEL_WINDOWS_SDK_EULA=1 //src:bazel.exe
+      bazel build ${BAZEL_RBE_CACHE_FLAGS} ${BAZEL_WINDOWS_EULA_FLAGS} //src:bazel.exe
       mkdir output
       copy bazel-bin\src\bazel.exe output\bazel.exe
 
-      output\bazel build --remote_cache=remotebuildexecution.googleapis.com --remote_instance_name=projects/bazel-public/instances/default_instance --google_default_credentials --remote_timeout=60 --remote_max_connections=200 --remote_default_exec_properties=cache-silo-key=bazel-release --repo_env=BAZEL_MSVC_RUNTIME_VISUAL_STUDIO_EULA=1 --repo_env=BAZEL_WINDOWS_SDK_EULA=1 -c opt --copt=-w --host_copt=-w --stamp --embed_label %RELEASE_NAME% src/bazel src/bazel_nojdk scripts/packages/bazel.zip scripts/packages/bazel_nojdk.zip
+      output\bazel build ${BAZEL_RBE_CACHE_FLAGS} ${BAZEL_WINDOWS_EULA_FLAGS} -c opt --copt=-w --host_copt=-w --stamp --embed_label %RELEASE_NAME% src/bazel src/bazel_nojdk scripts/packages/bazel.zip scripts/packages/bazel_nojdk.zip
 
       mkdir artifacts
       move bazel-bin\src\bazel artifacts\bazel-%RELEASE_NAME%-windows-x86_64.exe
@@ -323,11 +295,11 @@ steps:
 
       echo Release: %RELEASE_NAME%
 
-      bazel build --remote_cache=remotebuildexecution.googleapis.com --remote_instance_name=projects/bazel-public/instances/default_instance --google_default_credentials --remote_timeout=60 --remote_max_connections=200 --remote_default_exec_properties=cache-silo-key=bazel-release --repo_env=BAZEL_MSVC_RUNTIME_VISUAL_STUDIO_EULA=1 --repo_env=BAZEL_WINDOWS_SDK_EULA=1 //src:bazel.exe
+      bazel build ${BAZEL_RBE_CACHE_FLAGS} ${BAZEL_WINDOWS_EULA_FLAGS} //src:bazel.exe
       mkdir output
       copy bazel-bin\src\bazel.exe output\bazel.exe
 
-      output\bazel build --remote_cache=remotebuildexecution.googleapis.com --remote_instance_name=projects/bazel-public/instances/default_instance --google_default_credentials --remote_timeout=60 --remote_max_connections=200 --remote_default_exec_properties=cache-silo-key=bazel-release --repo_env=BAZEL_MSVC_RUNTIME_VISUAL_STUDIO_EULA=1 --repo_env=BAZEL_WINDOWS_SDK_EULA=1 -c opt --config=windows_arm64 --copt=-w --host_copt=-w --stamp --embed_label %RELEASE_NAME% src/bazel src/bazel_nojdk scripts/packages/bazel.zip scripts/packages/bazel_nojdk.zip
+      output\bazel build ${BAZEL_RBE_CACHE_FLAGS} ${BAZEL_WINDOWS_EULA_FLAGS} -c opt --config=windows_arm64 --copt=-w --host_copt=-w --stamp --embed_label %RELEASE_NAME% src/bazel src/bazel_nojdk scripts/packages/bazel.zip scripts/packages/bazel_nojdk.zip
 
       mkdir artifacts
       move bazel-bin\src\bazel artifacts\bazel-%RELEASE_NAME%-windows-arm64.exe
@@ -345,23 +317,8 @@ steps:
       - "queue=default"
     plugins:
       docker#v3.8.0:
-        always-pull: true
-        environment:
-          - BUILDKITE_ARTIFACT_UPLOAD_DESTINATION
-        image: gcr.io/bazel-public/rockylinux8-java8@sha256:5996e6ad9863ed1cf4773276aa3af2218b6b35380f068baf000b429d4a592bb4
-        network: host
-        privileged: true
-        propagate-environment: true
-        propagate-uid-gid: true
-        shell: ["/bin/bash", "-e", "-c"]
-        volumes:
-          - "/etc/group:/etc/group:ro"
-          - "/etc/passwd:/etc/passwd:ro"
-          - "/etc/shadow:/etc/shadow:ro"
-          - "/opt/android-ndk-r15c:/opt/android-ndk-r15c:ro"
-          - "/opt/android-sdk-linux:/opt/android-sdk-linux:ro"
-          - "/var/lib/buildkite-agent:/var/lib/buildkite-agent"
-          - "/var/lib/gitmirrors:/var/lib/gitmirrors:ro"
+        <<: *docker_defaults
+        image: gcr.io/bazel-public/rockylinux8-java8@sha256:bc26dd3b512ccdbc9c9be59b8394ff6626de6866fad8f2332f69ca8607454a81
     command: |
       git fetch origin ${BUILDKITE_BRANCH}
       git checkout ${BUILDKITE_BRANCH}
@@ -380,23 +337,14 @@ steps:
       - "queue=arm64"
     plugins:
       docker#v3.8.0:
+        <<: *docker_defaults
+        always-pull: false
         environment:
+          - BUILDKITE_AGENT_ENDPOINT
           - BUILDKITE_ARTIFACT_UPLOAD_DESTINATION
+          - BUILDKITE_BRANCH
           - GOOGLE_APPLICATION_CREDENTIALS
-        image: gcr.io/bazel-public/rockylinux8-java8@sha256:354599df8525dfd2b6968c131c00c6c77b6c8f7cd3faf488207ea6de32a122c9
-        network: host
-        privileged: true
-        propagate-environment: true
-        propagate-uid-gid: true
-        shell: ["/bin/bash", "-e", "-c"]
-        volumes:
-          - "/etc/group:/etc/group:ro"
-          - "/etc/passwd:/etc/passwd:ro"
-          - "/etc/shadow:/etc/shadow:ro"
-          - "/opt/android-ndk-r15c:/opt/android-ndk-r15c:ro"
-          - "/opt/android-sdk-linux:/opt/android-sdk-linux:ro"
-          - "/var/lib/buildkite-agent:/var/lib/buildkite-agent"
-          - "/var/lib/gitmirrors:/var/lib/gitmirrors:ro"
+        image: gcr.io/bazel-public/rockylinux8-java8@sha256:222b494b10fbba54aa77a2e612f83fc29fb0312831869c1768f747fbc3149fbd
     command: |
       git fetch origin ${BUILDKITE_BRANCH}
       git checkout FETCH_HEAD
@@ -490,24 +438,7 @@ steps:
     agents:
       - "queue=default"
     plugins:
-      docker#v3.8.0:
-        always-pull: true
-        environment:
-          - BUILDKITE_ARTIFACT_UPLOAD_DESTINATION
-        image: gcr.io/bazel-public/ubuntu2404@sha256:6f583984bc775015a0a5ec00e62f83d69a8cce5914003e3e23d7441b1db7fe3a
-        network: host
-        privileged: true
-        propagate-environment: true
-        propagate-uid-gid: true
-        shell: ["/bin/bash", "-e", "-c"]
-        volumes:
-          - "/etc/group:/etc/group:ro"
-          - "/etc/passwd:/etc/passwd:ro"
-          - "/etc/shadow:/etc/shadow:ro"
-          - "/opt/android-ndk-r15c:/opt/android-ndk-r15c:ro"
-          - "/opt/android-sdk-linux:/opt/android-sdk-linux:ro"
-          - "/var/lib/buildkite-agent:/var/lib/buildkite-agent"
-          - "/var/lib/gitmirrors:/var/lib/gitmirrors:ro"
+      docker#v3.8.0: *docker_defaults
     command: |
       echo "+++ Installing required packages"
       sudo apt -y update && sudo apt -y install devscripts pandoc reprepro

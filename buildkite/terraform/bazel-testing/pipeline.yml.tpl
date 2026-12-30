@@ -12,20 +12,19 @@ steps:
 %{ endfor ~}
     label: "${try(steps.label, ":pipeline:")}"
     agents:
-      - "queue=${try(steps.queue, "default")}"%{ if try(length(steps.artifact_paths), 0) > 0 }
-    artifact_paths:%{ for artifact_path in steps.artifact_paths }
-      - "${artifact_path}"%{ endfor }%{ endif }
+      - "queue=${try(steps.queue, "default")}"
     plugins:
       - docker#v3.8.0:
           always-pull: true
-          environment:
-            - "ANDROID_HOME"
-            - "ANDROID_NDK_HOME"
-            - "BUILDKITE_ARTIFACT_UPLOAD_DESTINATION"
-          image: "gcr.io/bazel-public/ubuntu2404@sha256:6f583984bc775015a0a5ec00e62f83d69a8cce5914003e3e23d7441b1db7fe3a"
+          environment: ${jsonencode(sort(distinct(concat(jsondecode(file("../docker_env_allowlist.json")), [
+            "BAZELCI_AGENT_REPO",
+            "BAZELCI_AGENT_VERSION",
+            "BAZELCI_GITHUB_REF",
+          ]))))}
+          image: "gcr.io/bazel-public/ubuntu2404@sha256:03d719907b8464043884cfcc483c37c4eb0458a06e02b486b1e5f614c9aa6a5c"
           network: "host"
           privileged: true
-          propagate-environment: true
+          propagate-environment: false
           propagate-uid-gid: true
           volumes:
             - "/etc/group:/etc/group:ro"

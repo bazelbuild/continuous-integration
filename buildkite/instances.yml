@@ -27,8 +27,9 @@ default_vm:
   scopes: cloud-platform
   image_project: bazel-public
   tags: health-check
-  health_check: buildkite-check
-  initial_delay: 60
+  # Temporarily disabled while health-check firewall rules for port 8080 are updated.
+  # health_check: buildkite-check
+  # initial_delay: 60
 instance_groups:
   - name: bk-docker
     count: 170

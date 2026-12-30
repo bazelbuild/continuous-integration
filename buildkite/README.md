@@ -135,6 +135,10 @@ tasks:
     - "..."
 ```
 
+Tasks on platforms that run in Docker containers (all Linux platforms) only receive an allowlist of variables from
+the Buildkite job environment (see `DOCKER_ENV_ALLOWLIST` in [bazelci.py](https://github.com/bazelbuild/continuous-integration/blob/master/buildkite/bazelci.py)),
+so use the `environment` field to pass other variables to a task.
+
 ### Running Commands, Shell Scripts or Binary Targets
 
 The presubmit configuration allows you to specify a list of shell commands that are executed at the beginning of every job.
