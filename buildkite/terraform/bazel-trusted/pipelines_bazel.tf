@@ -7,7 +7,7 @@ resource "buildkite_pipeline" "mirror-last-green-commit-for-bazel" {
     priority = 0,
     steps = {
       commands = [
-        "gsutil cp gs://bazel-builds/last_green_commit/github.com/bazelbuild/bazel.git/publish-bazel-binaries gs://bazel-untrusted-builds/last_green_commit/github.com/bazelbuild/bazel.git/bazel-bazel"
+        "gcloud storage cp gs://bazel-builds/last_green_commit/github.com/bazelbuild/bazel.git/publish-bazel-binaries gs://bazel-untrusted-builds/last_green_commit/github.com/bazelbuild/bazel.git/bazel-bazel"
       ],
       label = ":pipeline:",
       image = "gcr.io/bazel-public/ubuntu2204@sha256:3bd5c4fb9af73e7c7041c5abdde72e9192fc6e5ca0f7b6a6ef2d5fb4d9d4da12"
