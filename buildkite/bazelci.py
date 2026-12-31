@@ -1219,6 +1219,10 @@ def is_windows():
     return os.name == "nt"
 
 
+def is_windows_platform(platform):
+    return "windows" in platform
+
+
 def is_mac():
     return platform_module.system() == "Darwin"
 
@@ -1246,7 +1250,7 @@ def gcloud_command():
 
 
 def quote_arg(platform, s):
-    if "windows" in platform:
+    if is_windows_platform(platform):
         if any(c in s for c in ("\r", "\n", "\x00")):
             raise BuildkiteException(
                 f"Unsupported control character in Windows command argument: {s!r}"
@@ -1723,9 +1727,11 @@ def execute_commands(
     if is_mac():
         activate_xcode(task_config)
 
+    windows_platform = is_windows_platform(platform)
+
     # If the CI worker runs Bazelisk, we need to forward all required env variables to the test.
     # Otherwise any integration test that invokes Bazel (=Bazelisk in this case) will fail.
-    test_env_vars = ["LocalAppData"] if platform == "windows" else ["HOME"]
+    test_env_vars = ["LocalAppData"] if windows_platform else ["HOME"]
 
     # CI should have its own user agent so that we can remove it from Bazel download statistics.
     os.environ["BAZELISK_USER_AGENT"] = "Bazelisk/BazelCI"
@@ -1775,7 +1781,7 @@ def execute_commands(
 
     # Set BAZELISK_SHUTDOWN to 1 when we use bazelisk --migrate on Windows.
     # This is a workaround for https://github.com/bazelbuild/continuous-integration/issues/1012
-    if use_bazelisk_migrate() and platform == "windows":
+    if use_bazelisk_migrate() and windows_platform:
         os.environ["BAZELISK_SHUTDOWN"] = "1"
 
     def PrepareRepoInCwd(print_cmd_groups, initial_setup=False):
@@ -1804,12 +1810,10 @@ def execute_commands(
             # Set OUTPUT_BASE environment variable
             os.environ["OUTPUT_BASE"] = get_output_base(bazel_binary)
 
-            cmd_exec_func = (
-                execute_batch_commands if platform == "windows" else execute_shell_commands
-            )
+            cmd_exec_func = execute_batch_commands if windows_platform else execute_shell_commands
             cmd_exec_func(task_config.get("setup", None))
 
-        if platform == "windows":
+        if windows_platform:
             execute_batch_commands(task_config.get("batch_commands", None), print_cmd_groups)
         else:
             execute_shell_commands(task_config.get("shell_commands", None), print_cmd_groups)
@@ -2014,7 +2018,7 @@ def execute_commands(
             if capture_corrupted_outputs_dir_index:
                 upload_corrupted_outputs(capture_corrupted_outputs_dir_index, tmpdir)
 
-    if platform == "windows":
+    if windows_platform:
         execute_batch_commands(
             task_config.get("post_batch_commands", None),
             True,
@@ -2174,7 +2178,7 @@ def upload_bazel_binary(platform):
     if local_run_only():
         return
     print_collapsed_group(":gcloud: Uploading Bazel Under Test")
-    if platform == "windows":
+    if is_windows_platform(platform):
         binary_dir = r"bazel-bin\src"
         binary_name = r"bazel.exe"
         binary_nojdk_name = r"bazel_nojdk.exe"
@@ -2225,12 +2229,12 @@ def download_binary(dest_dir, platform, binary_name):
 
 
 def download_bazel_binary(dest_dir, platform):
-    binary_name = "bazel.exe" if platform == "windows" else "bazel"
+    binary_name = "bazel.exe" if is_windows_platform(platform) else "bazel"
     return download_binary(dest_dir, platform, binary_name)
 
 
 def download_bazel_nojdk_binary(dest_dir, platform):
-    binary_name = "bazel_nojdk.exe" if platform == "windows" else "bazel_nojdk"
+    binary_name = "bazel_nojdk.exe" if is_windows_platform(platform) else "bazel_nojdk"
     return download_binary(dest_dir, platform, binary_name)
 
 

@@ -33,6 +33,71 @@ from unittest import mock
 import yaml
 
 
+class ExecuteCommands(unittest.TestCase):
+    def test_windows_arm64_uses_batch_commands(self):
+        task = {
+            "setup": ["echo setup", "echo ready"],
+            "batch_commands": ["echo before"],
+            "post_batch_commands": ["echo after"],
+            "shell_commands": ["echo wrong shell"],
+            "post_shell_commands": ["echo wrong shell"],
+        }
+        with mock.patch.dict(os.environ, BUILDKITE_COMMIT="abc123"), mock.patch.multiple(
+            bazelci,
+            is_mac=mock.Mock(return_value=False),
+            use_bazelisk_migrate=mock.Mock(return_value=False),
+            run_bazel_version=mock.DEFAULT,
+            get_output_base=mock.Mock(return_value="output"),
+            print_bazel_version_info=mock.DEFAULT,
+            print_environment_variables_info=mock.DEFAULT,
+            calculate_targets=mock.Mock(return_value=([], [], [], [])),
+        ), mock.patch.object(tempfile, "mkdtemp", return_value="tmp"), mock.patch.object(
+            subprocess, "run"
+        ) as run:
+            bazelci.execute_commands(
+                task,
+                platform="windows_arm64",
+                use_but=False,
+                save_but=False,
+                needs_clean=False,
+                build_only=False,
+                test_only=False,
+                monitor_flaky_tests=False,
+                bazel_version="8.0.0",
+            )
+        self.assertEqual(
+            [call[0][0] for call in run.call_args_list],
+            ["echo setup&echo ready", "echo before", "echo after"],
+        )
+
+
+class BazelBinaryArtifacts(unittest.TestCase):
+    @mock.patch.object(bazelci, "local_run_only", return_value=False)
+    def test_upload_and_download_names(self, _local_run_only):
+        for platform, directory, suffix in [
+            ("windows", r"bazel-bin\src", ".exe"),
+            ("windows_arm64", r"bazel-bin\src", ".exe"),
+            ("ubuntu2404", "bazel-bin/src", ""),
+        ]:
+            with self.subTest(platform=platform), mock.patch.object(
+                bazelci, "execute_command"
+            ) as upload, mock.patch.object(bazelci, "download_binary") as download:
+                bazelci.upload_bazel_binary(platform)
+                bazelci.download_bazel_binary("dest", platform)
+                bazelci.download_bazel_nojdk_binary("dest", platform)
+                names = ["bazel" + suffix, "bazel_nojdk" + suffix]
+                self.assertEqual(
+                    upload.call_args_list,
+                    [
+                        mock.call(["buildkite-agent", "artifact", "upload", name], cwd=directory)
+                        for name in names
+                    ],
+                )
+                self.assertEqual(
+                    download.call_args_list, [mock.call("dest", platform, name) for name in names]
+                )
+
+
 class CalculateFlags(unittest.TestCase):
     _CONFIGS = yaml.safe_load(
         """
